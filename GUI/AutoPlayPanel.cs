@@ -46,7 +46,7 @@ public class AutoPlayPanel
         if(RankAutoPlay.Active) GUILayout.Label("Active: "+RankAutoPlay.ActiveTarget,MainGUI.Style.Text);
         GUILayout.Label(RankAutoPlay.Status,MainGUI.Style.Text);
         if(!string.IsNullOrEmpty(RankAutoPlay.LastFailure)&&RankAutoPlay.LastFailure!=RankAutoPlay.Status)
-            GUILayout.Label("Last failure: "+RankAutoPlay.LastFailure,new GUIStyle(MainGUI.Style.ErrorMessage){wordWrap=true});
+            GUILayout.Label("Last failure: "+RankAutoPlay.LastFailure,MainGUI.Style.ErrorMessage);
     }
 
     private static void DrawCustomRange()
@@ -83,7 +83,7 @@ public class AutoPlayPanel
         }
         else
         {
-            GUILayout.Label("Enter numbers in [0, 101] with Min <= Max (e.g. 100.5 - 100.6).", new GUIStyle(MainGUI.Style.ErrorMessage) { wordWrap = true });
+            GUILayout.Label("Enter numbers in [0, 101] with Min <= Max (e.g. 100.5 - 100.6).", MainGUI.Style.ErrorMessage);
         }
     }
 

@@ -36,8 +36,8 @@ internal static class Program
             NativeChecks.CheckSignatures(args[2],args[0]);
         }
 
-        // Exhaustive oracle, including EX and BREAK: compare narrow intervals against
-        // every legal judgement combination, rather than duplicating the search.
+        // Exhaustive oracle, including EX, BREAK, BreakSlide, BreakHold, TouchHold, and ExSlide:
+        // compare narrow intervals against every legal native judgement combination.
         foreach (var kinds in new[] { new[] {0}, new[] {3}, new[] {0,3}, new[] {1,4,3}, new[] {2,0,3} })
         foreach (bool ex in new[] {false, true})
         foreach (MinimumCombo combo in Enum.GetValues<MinimumCombo>())
@@ -56,6 +56,23 @@ internal static class Program
                 bool possible = reachable.Any(v => v >= Bounds[i] && (i == 13 ? v <= Bounds[i+1] : v < Bounds[i+1]));
                 var result = Generate(notes, Bounds[i], Bounds[i+1], combo, 77, i == 13);
                 Check(result.Success == possible, $"feasibility mismatch {combo} [{Bounds[i]}, {Bounds[i+1]}]: {result.Error}");
+                if (result.Success) Validate(notes, result, Bounds[i], Bounds[i+1], combo, i == 13);
+            }
+        }
+        // Exhaustive oracle for native subtype profiles: BreakSlide, BreakHold, TouchHold, ExSlide.
+        foreach (var notes in new[] {
+            new[] { new ScorePlanner.Note { Index = 0, Kind = 3, Profile = ScorePlanner.JudgeProfile.Slide }, new ScorePlanner.Note { Index = 1, Kind = 0 } },
+            new[] { new ScorePlanner.Note { Index = 0, Kind = 3, Profile = ScorePlanner.JudgeProfile.Hold }, new ScorePlanner.Note { Index = 1, Kind = 1, Profile = ScorePlanner.JudgeProfile.TouchHold } },
+            new[] { new ScorePlanner.Note { Index = 0, Kind = 3, Ex = true, Profile = ScorePlanner.JudgeProfile.ExSlide }, new ScorePlanner.Note { Index = 1, Kind = 4, Profile = ScorePlanner.JudgeProfile.Touch } }
+        })
+        foreach (MinimumCombo combo in Enum.GetValues<MinimumCombo>())
+        {
+            var reachable = Enumerate(notes, combo).Distinct().Order().ToArray();
+            for (int i = 0; i < Bounds.Length - 1; i++)
+            {
+                bool possible = reachable.Any(v => v >= Bounds[i] && (i == 13 ? v <= Bounds[i+1] : v < Bounds[i+1]));
+                var result = Generate(notes, Bounds[i], Bounds[i+1], combo, 91, i == 13);
+                Check(result.Success == possible, $"subtype feasibility mismatch {combo} [{Bounds[i]}, {Bounds[i+1]}]: {result.Error}");
                 if (result.Success) Validate(notes, result, Bounds[i], Bounds[i+1], combo, i == 13);
             }
         }
@@ -79,9 +96,15 @@ internal static class Program
         var sample = charts[0];
         Check(Generate(sample,99,100,MinimumCombo.None,1).Timings.SequenceEqual(Generate(sample,99,100,MinimumCombo.None,1).Timings), "seed reproducibility");
         Check(!Generate(sample,99,100,MinimumCombo.None,1).Timings.SequenceEqual(Generate(sample,99,100,MinimumCombo.None,2).Timings), "randomness");
-        var forced = new[] {new ScorePlanner.Note {Index=0,Kind=0,ForceMiss=true}, new ScorePlanner.Note {Index=1,Kind=3}};
+        var forced = new[] {
+            new ScorePlanner.Note {Index=0,Kind=0,ForceMiss=true},
+            new ScorePlanner.Note {Index=1,Kind=2,ForceMiss=true},
+            new ScorePlanner.Note {Index=2,Kind=4,ForceMiss=true},
+            new ScorePlanner.Note {Index=3,Kind=3}
+        };
         var forcedResult = Generate(forced,0,101,MinimumCombo.None,3,true);
-        Check(forcedResult.Success && (forcedResult.Timings[0] == 0 || forcedResult.Timings[0] == 14), "forced miss");
+        Check(forcedResult.Success && (forcedResult.Timings[0] == 0 || forcedResult.Timings[0] == 14) &&
+            forcedResult.Timings[1] == 14 && forcedResult.Timings[2] == 14, "forced miss respects native Slide/Touch TooLate");
         using var cancel = new CancellationTokenSource(); cancel.Cancel();
         Check(!ScorePlanner.Generate(new ScorePlanner.Request {Notes=sample,Scores=Scores,Lower=99,Upper=100},cancel.Token).Success,"cancellation");
         Check(!ScorePlanner.Generate(new ScorePlanner.Request {Notes=sample,Scores=Scores,Lower=99,Upper=100,NodeLimit=0}).Success,"node budget");
@@ -143,10 +166,16 @@ internal static class Program
                 notes.Add(new ScorePlanner.Note { Index = notes.Count, Kind = kind, Ex = exEvery > 0 && (i % exEvery == 0), Time = notes.Count * 120f });
         }
         AddKind(500, 0, 12);
-        AddKind(100, 1, 10);
+        AddKind(80, 1, 10);
+        for (int i = 0; i < 20; i++)
+            notes.Add(new ScorePlanner.Note { Index = notes.Count, Kind = 1, Profile = ScorePlanner.JudgeProfile.TouchHold, Time = notes.Count * 120f });
         AddKind(120, 2, 0);
         AddKind(140, 4, 0);
-        AddKind(40, 3, 8);
+        AddKind(30, 3, 8);
+        for (int i = 0; i < 5; i++)
+            notes.Add(new ScorePlanner.Note { Index = notes.Count, Kind = 3, Profile = ScorePlanner.JudgeProfile.Slide, Time = notes.Count * 120f });
+        for (int i = 0; i < 5; i++)
+            notes.Add(new ScorePlanner.Note { Index = notes.Count, Kind = 3, Profile = ScorePlanner.JudgeProfile.Hold, Time = notes.Count * 120f });
         var chart = notes.ToArray();
 
         // 1. Narrow custom score intervals such as 100.5 ~ 100.6.
@@ -159,18 +188,21 @@ internal static class Program
                 Check(res.Success, $"custom interval [{lo}, {hi}] seed {seed} failed: {res.Error}");
                 Validate(chart, res, lo, hi, MinimumCombo.None, inclusive: true);
 
-                int normalPerf = 0, normalCrit = 0, great = 0, good = 0, miss = 0, breakMiss = 0, breakLow = 0;
+                int normalPerf = 0, normalCrit = 0, touchPerf = 0, touchCrit = 0, great = 0, good = 0, miss = 0, breakMiss = 0, breakLow = 0;
                 for (int i = 0; i < chart.Length; i++)
                 {
                     int t = res.Timings[i];
                     if (chart[i].Kind != 3 && t >= 5 && t <= 9) { normalPerf++; if (t == 7) normalCrit++; }
+                    if (chart[i].Kind == 4 && t >= 5 && t <= 9) { touchPerf++; if (t == 7) touchCrit++; }
                     if (t >= 2 && t <= 12 && (t < 5 || t > 9)) great++;
                     if (t == 1 || t == 13) good++;
                     if (t == 0 || t == 14) { miss++; if (chart[i].Kind == 3) breakMiss++; }
                     if (chart[i].Kind == 3 && (t == 1 || t == 2 || t == 12 || t == 13)) breakLow++;
                 }
                 double critRatio = normalPerf > 0 ? (double)normalCrit / normalPerf : 1.0;
+                double touchCritRatio = touchPerf > 0 ? (double)touchCrit / touchPerf : 1.0;
                 Check(critRatio >= 0.60, $"unrealistic Critical ratio {critRatio:P1} on [{lo}, {hi}]");
+                Check(touchCritRatio >= 0.85, $"unrealistic Touch Critical ratio {touchCritRatio:P1} on [{lo}, {hi}]");
                 if (lo >= 100.5m)
                 {
                     Check(critRatio >= 0.78, $"high-score Critical ratio too low: {critRatio:P1}");
@@ -219,9 +251,10 @@ internal static class Program
         void Visit(int i)
         {
             if (i == notes.Length) { values.Add(Achievement(notes,timings)); return; }
+            var profile = ScorePlanner.ResolveProfile(notes[i]);
             for (int t=0;t<15;t++)
             {
-                bool allowed = !notes[i].Ex || t==0 || t==7 || t==14;
+                bool allowed = ScorePlanner.NativeAllowed(t, profile);
                 allowed &= combo switch {
                     MinimumCombo.None => true,
                     MinimumCombo.FC => t != 0 && t != 14,
@@ -255,7 +288,16 @@ internal static class Program
         for(int i=0;i<notes.Length;i++)
         {
             int t=result.Timings[i];
+            var profile=ScorePlanner.ResolveProfile(notes[i]);
             Check(!notes[i].FixedTiming.HasValue || notes[i].FixedTiming==t,"fixed judgement retained");
+            Check(notes[i].FixedTiming.HasValue || ScorePlanner.NativeAllowed(t,profile),$"illegal native timing {t} for profile {profile}");
+            if (!notes[i].FixedTiming.HasValue)
+            {
+                if (notes[i].Kind==2 || profile==ScorePlanner.JudgeProfile.Slide || profile==ScorePlanner.JudgeProfile.ExSlide)
+                    Check(t!=0 && t!=5 && t!=6 && t!=8 && t!=9,$"Slide produced impossible timing {t}");
+                if (profile==ScorePlanner.JudgeProfile.Touch || profile==ScorePlanner.JudgeProfile.TouchHold)
+                    Check(t>=7,$"Touch/TouchHold produced impossible Fast timing {t}");
+            }
             Check(!notes[i].Ex || t==0 || t==7 || t==14,"EX rule");
             Check(combo==MinimumCombo.None || (t!=0 && t!=14),"FC rule");
             Check(combo<MinimumCombo.FCPlus || (t!=1 && t!=13),"FC+ rule");
@@ -287,11 +329,16 @@ internal static class Program
 
     private static void TestRealCharts(string root)
     {
-        var mapping=new Dictionary<string,(int Kind,bool Ex)> {
-            ["TAP"]=(0,false),["STR"]=(0,false),["XTP"]=(0,true),["XST"]=(0,true),
-            ["HLD"]=(1,false),["XHO"]=(1,true),["SLD"]=(2,false),
-            ["BRK"]=(3,false),["BST"]=(3,false),["BXX"]=(3,true),["BHO"]=(3,false),
-            ["BXH"]=(3,true),["BSL"]=(3,false),["XBS"]=(3,true),["TTP"]=(4,false),["THO"]=(1,false)
+        var mapping=new Dictionary<string,(int Kind,bool Ex,ScorePlanner.JudgeProfile Profile)> {
+            ["TAP"]=(0,false,ScorePlanner.JudgeProfile.Tap),["STR"]=(0,false,ScorePlanner.JudgeProfile.Tap),
+            ["XTP"]=(0,true,ScorePlanner.JudgeProfile.Ex),["XST"]=(0,true,ScorePlanner.JudgeProfile.Ex),
+            ["HLD"]=(1,false,ScorePlanner.JudgeProfile.Hold),["XHO"]=(1,true,ScorePlanner.JudgeProfile.Ex),
+            ["SLD"]=(2,false,ScorePlanner.JudgeProfile.Slide),
+            ["BRK"]=(3,false,ScorePlanner.JudgeProfile.Break),["BST"]=(3,false,ScorePlanner.JudgeProfile.Break),
+            ["BXX"]=(3,true,ScorePlanner.JudgeProfile.Ex),["BHO"]=(3,false,ScorePlanner.JudgeProfile.Hold),
+            ["BXH"]=(3,true,ScorePlanner.JudgeProfile.Ex),["BSL"]=(3,false,ScorePlanner.JudgeProfile.Slide),
+            ["XBS"]=(3,true,ScorePlanner.JudgeProfile.ExSlide),["TTP"]=(4,false,ScorePlanner.JudgeProfile.Touch),
+            ["THO"]=(1,false,ScorePlanner.JudgeProfile.TouchHold)
         };
         int charts=0,cases=0;
         long worst=0;
@@ -302,7 +349,7 @@ internal static class Program
             var notes=new List<ScorePlanner.Note>();
             foreach(var pair in mapping)
                 for(int i=0;i<counts.GetValueOrDefault("T_REC_"+pair.Key);i++)
-                    notes.Add(new ScorePlanner.Note {Index=notes.Count,Kind=pair.Value.Kind,Ex=pair.Value.Ex,Time=notes.Count});
+                    notes.Add(new ScorePlanner.Note {Index=notes.Count,Kind=pair.Value.Kind,Ex=pair.Value.Ex,Profile=pair.Value.Profile,Time=notes.Count});
             Check(notes.Count==total,"real chart summary coverage: "+Path.GetFileName(file));
             var array=notes.ToArray();
             foreach(MinimumCombo combo in Enum.GetValues<MinimumCombo>())

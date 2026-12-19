@@ -6,19 +6,19 @@ namespace SinmaiAssist.Utils;
 
 internal class CipherAES
 {
-    private static Type cipherAESType = AccessTools.TypeByName("CipherAES");
+    private static readonly Type CipherAesType = AccessTools.TypeByName("Net.CipherAES") ?? AccessTools.TypeByName("CipherAES");
+    private static readonly MethodInfo EncryptMethod = CipherAesType?.GetMethod("Encrypt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly MethodInfo DecryptMethod = CipherAesType?.GetMethod("Decrypt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
 
     public static byte[] Encrypt(byte[] data)
     {
-        MethodInfo encryptMethod = cipherAESType.GetMethod("Encrypt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-        byte[] encryptData = (byte[])encryptMethod.Invoke(null, new object[] { data });
-        return encryptData;
+        if (EncryptMethod == null) throw new MissingMethodException("Net.CipherAES", "Encrypt");
+        return (byte[])EncryptMethod.Invoke(null, new object[] { data });
     }
 
     public static byte[] Decrypt(byte[] encryptData)
     {
-        MethodInfo decryptMethod = cipherAESType.GetMethod("Decrypt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-        byte[] data = (byte[])decryptMethod.Invoke(null, new object[] { encryptData });
-        return data;
+        if (DecryptMethod == null) throw new MissingMethodException("Net.CipherAES", "Decrypt");
+        return (byte[])DecryptMethod.Invoke(null, new object[] { encryptData });
     }
 }

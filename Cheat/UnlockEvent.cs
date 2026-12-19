@@ -12,50 +12,53 @@ namespace SinmaiAssist.Cheat;
 
 public class UnlockEvent
 {
+    private static readonly FieldInfo OnDoneField =
+        typeof(PacketGetGameEvent).GetField("_onDone", BindingFlags.NonPublic | BindingFlags.Instance);
+
     [HarmonyPostfix]
     [HarmonyPatch(typeof(PacketGetGameEvent), "Proc")]
     public static void Unlock(PacketGetGameEvent __instance, ref PacketState __result)
     {
         if (__result != PacketState.Done) return;
-        NetQuery<GameEventRequestVO, GameEventResponseVO> netQuery = __instance.Query as NetQuery<GameEventRequestVO, GameEventResponseVO>;
-        List<GameEvent> list = new List<GameEvent>();
+        if (!(__instance.Query is NetQuery<GameEventRequestVO, GameEventResponseVO> netQuery)) return;
+        var list = new List<GameEvent>();
+        var seenIds = new HashSet<int>();
 
-        ReadAllEvents("./Sinmai_Data/StreamingAssets/", ref list);
+        ReadAllEvents("./Sinmai_Data/StreamingAssets/", list, seenIds);
         if (Directory.Exists("./option"))
         {
-            ReadAllEvents("./option", ref list);
+            ReadAllEvents("./option", list, seenIds);
         }
 
         netQuery.Response.gameEventList = list.ToArray();
-        FieldInfo onDoneField = typeof(PacketGetGameEvent).GetField("_onDone", BindingFlags.NonPublic | BindingFlags.Instance);
-        Action<GameEvent[]> onDone = (Action<GameEvent[]>)onDoneField.GetValue(__instance);
+        var onDone = OnDoneField?.GetValue(__instance) as Action<GameEvent[]>;
         onDone?.Invoke(netQuery.Response.gameEventList ?? Array.Empty<GameEvent>());
     }
 
-    private static void ReadAllEvents(string path, ref List<GameEvent> list)
+    private static void ReadAllEvents(string path, List<GameEvent> list, HashSet<int> seenIds)
     {
         var rootDir = new DirectoryInfo(path);
+        if (!rootDir.Exists) return;
 
         foreach (var optFolder in rootDir.EnumerateDirectories("*", SearchOption.AllDirectories))
         {
             var eventPath = Path.Combine(optFolder.FullName, "event");
-            if (int.TryParse(optFolder.Name.Substring(1), out var optNumber) && Directory.Exists(eventPath))
+            if (optFolder.Name.Length > 1 && int.TryParse(optFolder.Name.Substring(1), out _) && Directory.Exists(eventPath))
             {
                 var dir = new DirectoryInfo(eventPath);
                 foreach (var eventFolder in dir.EnumerateDirectories("*", SearchOption.AllDirectories))
                 {
-                    if (eventFolder.Name.StartsWith("event") && int.TryParse(eventFolder.Name.Replace("event", ""), out var eventId))
+                    if (eventFolder.Name.StartsWith("event", StringComparison.Ordinal) &&
+                        int.TryParse(eventFolder.Name.Substring("event".Length), out var eventId) &&
+                        eventId > 0 && seenIds.Add(eventId))
                     {
-                        if (eventId > 0)
+                        list.Add(new GameEvent
                         {
-                            list.Add(new GameEvent
-                            {
-                                id = eventId,
-                                startDate = "2000-01-01 00:00:00",
-                                endDate = "2077-07-21 11:45:14",
-                                type = 1
-                            });
-                        }
+                            id = eventId,
+                            startDate = "2000-01-01 00:00:00",
+                            endDate = "2077-07-21 11:45:14",
+                            type = 1
+                        });
                     }
                 }
             }

@@ -141,25 +141,29 @@ public class DummyChimeLogin
     }
 
     // ChimeReaderManager Patch
+    private static readonly FieldInfo ResultField = AccessTools.Field(typeof(ChimeReaderManager), "_result");
+    private static readonly FieldInfo AimeIdField = AccessTools.Field(typeof(ChimeReaderManager), "_aimeId");
+    private static readonly FieldInfo CurrentStateField = AccessTools.Field(typeof(ChimeReaderManager), "currentState");
+    private static readonly MethodInfo ChimeIdMakeMethod =
+        System.Type.GetType("ChimeLib.NET.ChimeId, ChimeLib.NET")?.GetMethod("Make", BindingFlags.NonPublic | BindingFlags.Static);
+
     [HarmonyPrefix]
     [HarmonyPatch(typeof(ChimeReaderManager), "Execute")]
     public static bool Execute(ChimeReaderManager __instance)
     {
-        var result = AccessTools.Field(typeof(ChimeReaderManager), "_result");
-        var aimeId = AccessTools.Field(typeof(ChimeReaderManager), "_aimeId");
-        var currentState = AccessTools.Field(typeof(ChimeReaderManager), "currentState");
-        if (DummyLoginPanel.UserIdLoginFlag)
+        if (!DummyLoginPanel.UserIdLoginFlag) return true;
+        if (ResultField == null || AimeIdField == null || CurrentStateField == null || ChimeIdMakeMethod == null ||
+            !uint.TryParse(DummyLoginPanel.DummyUserId?.Trim(), out uint userId))
         {
-            ChimeId _aimeId;
-            System.Type chimeIdType = System.Type.GetType("ChimeLib.NET.ChimeId, ChimeLib.NET");
-            MethodInfo makeMethod = chimeIdType.GetMethod("Make", BindingFlags.NonPublic | BindingFlags.Static);
-            _aimeId = (ChimeId)makeMethod.Invoke(null, new object[] { uint.Parse(DummyLoginPanel.DummyUserId) });
-            result.SetValue(__instance, ChimeReaderManager.Result.Done);
-            aimeId.SetValue(__instance, _aimeId);
-            currentState.SetValue(__instance, 9);
-            return false;
+            DummyLoginPanel.UserIdLoginFlag = false;
+            return true;
         }
-        return true;
+
+        ChimeId chimeId = (ChimeId)ChimeIdMakeMethod.Invoke(null, new object[] { userId });
+        ResultField.SetValue(__instance, ChimeReaderManager.Result.Done);
+        AimeIdField.SetValue(__instance, chimeId);
+        CurrentStateField.SetValue(__instance, 9);
+        return false;
     }
 
     [HarmonyPrefix]

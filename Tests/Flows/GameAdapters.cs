@@ -169,6 +169,7 @@ namespace SinmaiAssist.Cheat
     internal static class SpeedHackBgmPitchPatch
     {
         public static bool IsBgmPlayer(int id)=>id>=2&&id<=4;
+        public static bool IsScaledPlayer(int id)=>IsBgmPlayer(id);
         public static void UpdateActiveBgmPitch(float pitch)=>MAI2.Util.Singleton<Manager.SoundCtrl>.Instance.Music.SetPitch(pitch);
     }
     public static class AutoPlay {public enum AutoPlayMode{None,Critical,Perfect,Great,Good,Random,RandomAllPerfect,RandomFullComboPlus,RandomFullCombo,Rank}public static AutoPlayMode autoPlayMode;public static bool DisableUpdate;}

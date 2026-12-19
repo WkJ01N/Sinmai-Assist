@@ -11,7 +11,9 @@ namespace SinmaiAssist.Cheat;
 
 public class UnlockUtage
 {
-    private static List<int> _needDoublePlayerMusicIdList = [];
+    private static readonly HashSet<int> _needDoublePlayerMusicIds = new();
+    private static readonly PropertyInfo UtagePlayStyleProperty =
+        typeof(MusicData).GetProperty("utagePlayStyle", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
     
     private static ForceUtageModeType _forceUtageMode = ForceUtageModeType.Normal;
 
@@ -42,7 +44,7 @@ public class UnlockUtage
     [HarmonyPatch(typeof(GameScoreList), "InitalizeUtage")]
     public static void InitalizeUtage(GameScoreList __instance, int monitorIndex)
     {
-        if (_needDoublePlayerMusicIdList.Contains(__instance.SessionInfo.musicId))
+        if (_needDoublePlayerMusicIds.Contains(__instance.SessionInfo.musicId))
         {
             if (_forceUtageMode == 0)
             {
@@ -61,12 +63,11 @@ public class UnlockUtage
     public static void ForceSetUtagePlayStyle(MusicData __instance)
     {
         if(!SinmaiAssist.MainConfig.Cheat.UnlockUtage.UnlockDoublePlayerMusic) return;
-        if (__instance.utagePlayStyle == UtagePlayStyle.DoublePlayerScore)
+        if (__instance.utagePlayStyle == UtagePlayStyle.DoublePlayerScore && UtagePlayStyleProperty != null)
         {
-            PropertyInfo utagePlayStyleProperty = typeof(MusicData).GetProperty("utagePlayStyle", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-            utagePlayStyleProperty.SetValue(__instance, UtagePlayStyle.SinglePlayerScore);
-            _needDoublePlayerMusicIdList.Add(__instance.GetID());
-            #if Debug
+            UtagePlayStyleProperty.SetValue(__instance, UtagePlayStyle.SinglePlayerScore);
+            _needDoublePlayerMusicIds.Add(__instance.GetID());
+            #if DEBUG
             MelonLogger.Msg($"DoublePlayerScoreLoadEvent: {__instance.GetID()}");
             #endif
         }

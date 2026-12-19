@@ -79,25 +79,39 @@ namespace SinmaiAssist
                 return;
             }
             
-            // 输出设备摄像头列表
-            File.Delete($"{BuildInfo.Name}/WebCameraList.txt");
-            WebCamDevice[] devices = WebCamTexture.devices;
-            string CameraList = "\nConnected Web Cameras:\n";
-            for (int i = 0; i < devices.Length; i++)
+            // 输出设备摄像头列表（单台机器无摄像头或设备异常时不得中断后续补丁加载）
+            try
             {
-                WebCamDevice webCamDevice = devices[i];
-                CameraList = CameraList + "Name: " + webCamDevice.name + "\n";
-                CameraList += $"ID: {i}\n";
-                WebCamTexture webCamTexture = new WebCamTexture(webCamDevice.name);
-                webCamTexture.Play();
-                CameraList += $"Resolution: {webCamTexture.width}x{webCamTexture.height}\n";
-                CameraList += $"FPS: {webCamTexture.requestedFPS}\n";
-                webCamTexture.Stop();
-                UnityEngine.Object.Destroy(webCamTexture);
-                CameraList += "\n";
-            }
+                string camListPath = Path.Combine(BuildInfo.Name, "WebCameraList.txt");
+                if (File.Exists(camListPath)) File.Delete(camListPath);
+                WebCamDevice[] devices = WebCamTexture.devices;
+                var cameraList = new System.Text.StringBuilder("\nConnected Web Cameras:\n");
+                for (int i = 0; i < devices.Length; i++)
+                {
+                    WebCamDevice webCamDevice = devices[i];
+                    cameraList.Append("Name: ").AppendLine(webCamDevice.name);
+                    cameraList.Append("ID: ").Append(i).AppendLine();
+                    WebCamTexture webCamTexture = new WebCamTexture(webCamDevice.name);
+                    try
+                    {
+                        webCamTexture.Play();
+                        cameraList.Append("Resolution: ").Append(webCamTexture.width).Append('x').Append(webCamTexture.height).AppendLine();
+                        cameraList.Append("FPS: ").Append(webCamTexture.requestedFPS).AppendLine();
+                    }
+                    finally
+                    {
+                        webCamTexture.Stop();
+                        UnityEngine.Object.Destroy(webCamTexture);
+                    }
+                    cameraList.AppendLine();
+                }
 
-            File.AppendAllText($"{BuildInfo.Name}/WebCameraList.txt", CameraList);
+                File.WriteAllText(camListPath, cameraList.ToString());
+            }
+            catch (Exception e)
+            {
+                MelonLogger.Warning($"Failed to enumerate web cameras: {e.Message}");
+            }
             
             try
             {
@@ -411,10 +425,12 @@ namespace SinmaiAssist
         [HarmonyPatch("HarmonyLib.PatchTools", "GetPatchMethods")]
         public static void GetPatchMethods(ref IList __result)
         {
+            if (__result == null) return;
             for (int i = 0; i < __result.Count; i++)
             {
                 var harmonyMethod = Traverse.Create(__result[i]).Field("info").GetValue() as HarmonyMethod;
-                var method = harmonyMethod.method;
+                var method = harmonyMethod?.method;
+                if (method == null) continue;
                 var enableGameVersion = method.GetCustomAttribute<EnableGameVersionAttribute>();
                 if (enableGameVersion != null && !enableGameVersion.ShouldEnable())
                 {

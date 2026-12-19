@@ -108,9 +108,9 @@ public class DummyAimeLogin
     [HarmonyPatch(typeof(AimeId), "Value", MethodType.Getter)]
     public static bool GetAimeId(ref uint __result)
     {
-        if (DummyLoginPanel.UserIdLoginFlag)
+        if (DummyLoginPanel.UserIdLoginFlag && uint.TryParse(DummyLoginPanel.DummyUserId?.Trim(), out uint parsed))
         {
-            __result = Convert.ToUInt32(DummyLoginPanel.DummyUserId);
+            __result = parsed;
             return false;
         }
         return true;

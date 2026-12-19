@@ -55,8 +55,15 @@ internal class FastSkip
 
     public static void CancelPending()
     {
-        _cancellation?.Cancel(); _cancellation?.Dispose(); _cancellation = null;
-        _pending = null; SkipButton = false;
+        if (_pending != null)
+        {
+            _cancellation?.Cancel();
+            _pending.ContinueWith(t => { var _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+            _pending = null;
+        }
+        _cancellation?.Dispose();
+        _cancellation = null;
+        SkipButton = false;
     }
 
     [HarmonyPostfix, HarmonyPatch(typeof(GameProcess), "OnUpdate")]

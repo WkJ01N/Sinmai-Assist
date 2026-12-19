@@ -99,7 +99,7 @@ internal static class GameActions
         Add("auto.pause","AutoPlay","Pause / resume song",()=> {if(PracticeLoop.Session)PracticeLoop.TogglePause();else PlaySession.TogglePause();},()=>Auto() ?? PlaySession.RequirePlay() ??
             (RankAutoPlay.IsBusy ? "Rank planning is in progress." : null));
         Add("speed.toggle","Speed","Enable SpeedHack",()=> {c.Cheat.SpeedHack.Enable=!c.Cheat.SpeedHack.Enable; SpeedHack.ApplyCurrentSpeed(false);},Native);
-        Add("speed.global","Speed","Enable global speed",()=> {c.Cheat.SpeedHack.EnableGlobalSpeed=!c.Cheat.SpeedHack.EnableGlobalSpeed; SpeedHack.ApplyGlobalSpeedState();},Native);
+        Add("speed.global","Speed","Enable global speed",()=> {c.Cheat.SpeedHack.EnableGlobalSpeed=!c.Cheat.SpeedHack.EnableGlobalSpeed; SpeedHack.ApplyCurrentSpeed(false);},Native);
         Func<string> speed=()=>Native() ?? (c.Cheat.SpeedHack.Enable ? null : "Enable SpeedHack first.");
         Legacy("speed.up","Speed","Speed +0.1",SpeedHack.IncreaseSpeed,k.SpeedHack,"Increase",speed);
         Legacy("speed.down","Speed","Speed -0.1",SpeedHack.DecreaseSpeed,k.SpeedHack,"Decrease",speed);

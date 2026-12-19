@@ -38,6 +38,7 @@ internal static class PlaySession
     private static bool _musicWaiting;
     private static bool _musicPreparing, _resumeAfterPrepare;
     private static double _prepareStarted;
+    private static float _appliedMovieSpeed = float.NaN;
     public static bool PreparingMusic => _musicPreparing;
     private static readonly Dictionary<(System.Type,string),MethodInfo> MovieMethods=new Dictionary<(System.Type,string),MethodInfo>();
     public static bool Compatible => Sequence != null && Monitors != null && Movie != null && Party != null && Release != null && Controller != null &&
@@ -59,15 +60,36 @@ internal static class PlaySession
         FindMovieMethod(Movie.FieldType,"Pause")!=null && FindMovieMethod(Movie.FieldType,"SetSeekFrame")!=null &&
         MovieSpeed!=null && SpeedHackNotesClockPatch.Compatible;
 
+    private static bool TryApplyMovieSpeed(float speed)
+    {
+        var movieObj = Movie.GetValue(Owner);
+        if (movieObj == null || !(MoviePlayers.GetValue(movieObj) is IEnumerable players)) return false;
+        bool touched = false;
+        foreach (var item in players)
+        {
+            var player = MoviePlayer.GetValue(item);
+            if (player != null) { MovieSpeed.Invoke(player, new object[] { speed }); touched = true; }
+        }
+        return touched;
+    }
+
     public static void SetMovieSpeed(float speed)
     {
-        if(MovieSpeed==null)throw new InvalidOperationException("Practice movie speed interface unavailable.");
-        if(!(MoviePlayers.GetValue(Movie.GetValue(Owner)) is IEnumerable players))throw new InvalidOperationException("Movie players not ready.");
-        foreach(var item in players)
+        if (MovieSpeed == null || MoviePlayers == null || Movie == null) throw new InvalidOperationException("Practice movie speed interface unavailable.");
+        if (Owner == null || !TryApplyMovieSpeed(speed)) throw new InvalidOperationException("Movie players not ready.");
+        _appliedMovieSpeed = speed;
+    }
+
+    public static void SyncMovieSpeed()
+    {
+        if (Owner == null || MovieSpeed == null || MoviePlayers == null || Movie == null) return;
+        float desired = PlaybackRate.Effective;
+        if (!float.IsNaN(_appliedMovieSpeed) && Math.Abs(_appliedMovieSpeed - desired) < 0.001f) return;
+        try
         {
-            var player=MoviePlayer.GetValue(item);
-            if(player!=null)MovieSpeed.Invoke(player,new object[]{speed});
+            if (TryApplyMovieSpeed(desired)) _appliedMovieSpeed = desired;
         }
+        catch { }
     }
 
     public static void SetPause(bool pause)
@@ -178,13 +200,16 @@ internal static class PlaySession
             var monitor=monitors[p];
             monitor.Seek((int)milliseconds);
             var controller = Controller.GetValue(monitor);
-            if (controller != null) AccessTools.Method(controller.GetType(), "ResetClickFlag")?.Invoke(controller, null);
-            foreach(var name in new[]{"_activeNoteList","_activeSlideList"})
-                (AccessTools.Field(controller.GetType(),name)?.GetValue(controller) as IList)?.Clear();
-            foreach(var pool in GradePools)
-                if(pool.GetValue(controller) is IEnumerable effects)
-                    foreach(var effect in effects)
-                        if(effect is UnityEngine.Component component) component.gameObject.SetActive(false);
+            if (controller != null)
+            {
+                AccessTools.Method(controller.GetType(), "ResetClickFlag")?.Invoke(controller, null);
+                foreach (var name in new[] { "_activeNoteList", "_activeSlideList" })
+                    (AccessTools.Field(controller.GetType(), name)?.GetValue(controller) as IList)?.Clear();
+                foreach (var pool in GradePools)
+                    if (pool.GetValue(controller) is IEnumerable effects)
+                        foreach (var effect in effects)
+                            if (effect is UnityEngine.Component component) component.gameObject.SetActive(false);
+            }
             foreach(var note in NotesManager.Instance(p).getReader().GetNoteList())
             {
                 if(note==null) continue;
@@ -229,6 +254,7 @@ internal static class PlaySession
         Owner = __instance; Paused = false;
         MusicOrigin = null; _musicWaiting = false;
         _musicPreparing=_resumeAfterPrepare=false;
+        _appliedMovieSpeed=float.NaN;
         SpeedHackAudioClockPatch.Clear();
         ChartController.RecordTime = 0;
         PracticeLoop.ResetSong();
@@ -263,6 +289,7 @@ internal static class PlaySession
     {
         if(Owner!=__instance) return;
         ChartController.Timer = Time;
+        SyncMovieSpeed();
         try
         {
             if (PracticeLoop.Session && Playing) PracticeLoop.Update();
@@ -280,6 +307,7 @@ internal static class PlaySession
         Owner = null; Paused = false;
         MusicOrigin = null; _musicWaiting = false;
         _musicPreparing=_resumeAfterPrepare=false;
+        _appliedMovieSpeed=float.NaN;
         PracticeLoop.ResetSong();
     }
 }

@@ -45,12 +45,10 @@ public class DisableEncryption
     [HarmonyPatch(typeof(Packet), "Obfuscator", typeof(string))]
     public static bool PreObfuscator(string srcStr, ref string __result)
     {
-        if (string.IsNullOrEmpty(apiSuffix)) return false;
-        if (srcStr.EndsWith(apiSuffix))
-        {
-            __result = srcStr.Substring(0, srcStr.Length - apiSuffix.Length);
-        }
-        // __result = srcStr.Replace("MaimaiExp", "").Replace("MaimaiChn", "");
+        if (string.IsNullOrEmpty(apiSuffix)) return true;
+        __result = !string.IsNullOrEmpty(srcStr) && srcStr.EndsWith(apiSuffix, StringComparison.Ordinal)
+            ? srcStr.Substring(0, srcStr.Length - apiSuffix.Length)
+            : srcStr;
         return false;
     }
     
@@ -59,12 +57,13 @@ public class DisableEncryption
     {
         public static IEnumerable<MethodBase> TargetMethods()
         {
-            var methods = AccessTools.TypeByName("Net.CipherAES").GetMethods();
-            return
-            [
-                methods.FirstOrDefault(it => it.Name == "Encrypt" && it.IsPublic),
-                methods.FirstOrDefault(it => it.Name == "Decrypt" && it.IsPublic)
-            ];
+            var cipherType = AccessTools.TypeByName("Net.CipherAES") ?? AccessTools.TypeByName("CipherAES");
+            if (cipherType == null) yield break;
+            var methods = cipherType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance);
+            var encrypt = methods.FirstOrDefault(it => it.Name == "Encrypt");
+            if (encrypt != null) yield return encrypt;
+            var decrypt = methods.FirstOrDefault(it => it.Name == "Decrypt");
+            if (decrypt != null) yield return decrypt;
         }
     
         public static bool Prefix(object[] __args, ref object __result)

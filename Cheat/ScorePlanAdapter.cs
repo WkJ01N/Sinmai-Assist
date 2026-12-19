@@ -84,7 +84,8 @@ internal static class ScorePlanAdapter
             var snapshot = notes.Where(n => n != null && !n.type.isConnectSlide() &&
                 GamePlayManager.NoteType2ScoreType(n.type) < NoteScore.EScoreType.BreakBonus)
                 .Select(n => new ScorePlanner.Note { Index = n.indexNote,
-                    Kind = (int)GamePlayManager.NoteType2ScoreType(n.type), Ex = n.type.isEx() || n.type.isExBreak(), Time = EndTime(n),
+                    Kind = (int)GamePlayManager.NoteType2ScoreType(n.type), Ex = n.type.isEx() || n.type.isExBreak(),
+                    Profile = ClassifyProfile(n.type), Time = EndTime(n),
                     FixedTiming = lockJudged && score.GetScoreAt(n.indexNote).Judged ? score.GetScoreAt(n.indexNote).Timing : (int?)null }).ToArray();
             if (snapshot.Length == 0 || snapshot.Length != score.ScoreTotal.GetAllNoteNum()) throw new InvalidOperationException("Unsupported chart note layout.");
             if (notes.Any(n => n == null || n.indexNote < 0 || n.indexNote >= score.GetScoreLength()) ||
@@ -112,6 +113,17 @@ internal static class ScorePlanAdapter
             plans.Add(new Plan { Player = player, Request = request, Notes = notes, Score = score });
         }
         return plans.ToArray();
+    }
+
+    internal static ScorePlanner.JudgeProfile ClassifyProfile(NotesTypeID type)
+    {
+        bool ex = type.isEx() || type.isExBreak();
+        if (ex) return type.isSlide() ? ScorePlanner.JudgeProfile.ExSlide : ScorePlanner.JudgeProfile.Ex;
+        if (type.isSlide()) return ScorePlanner.JudgeProfile.Slide;
+        if (type.isTouch()) return type.isHold() ? ScorePlanner.JudgeProfile.TouchHold : ScorePlanner.JudgeProfile.Touch;
+        if (type.isHold()) return ScorePlanner.JudgeProfile.Hold;
+        if (type.isBreak()) return ScorePlanner.JudgeProfile.Break;
+        return ScorePlanner.JudgeProfile.Tap;
     }
 
     internal static float EndTime(NoteData note)

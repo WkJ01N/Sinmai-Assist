@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Text;
 using UnityEngine;
 using SinmaiAssist.Runtime;
 
@@ -96,7 +95,7 @@ public class MainGUI
         else DisablePanel();
         GUILayout.EndVertical();
         GUILayout.EndScrollView();
-        GUILayout.Label(Commands.Status,new GUIStyle(Style.Text){wordWrap=true},GUILayout.Width(PanelWidth));
+        GUILayout.Label(Commands.Status,Style.Text,GUILayout.Width(PanelWidth));
         UnityEngine.GUI.DragWindow();
     }
     

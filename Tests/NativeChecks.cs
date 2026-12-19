@@ -27,7 +27,7 @@ internal static class NativeChecks
             ["Monitor.NextTrackMonitor"]=new[]{"SetNextTrack"},
             ["Monitor.MusicSelectMonitor"]=new[]{"SetDeployList"},
             ["Manager.UserData"]=new[]{"IsAimeUser","CalcTotalValue","get_RatingList","get_ScoreDic"},
-            ["Manager.GameManager"]=new[]{"TempMaxTrackCount","MusicTrackNumber","NextMapSelect","NextCharaSelect","PauseFreedomModeTimer","get_IsFreedomTimerPause"},
+            ["Manager.GameManager"]=new[]{"TempMaxTrackCount","MusicTrackNumber","NextMapSelect","NextCharaSelect","PauseFreedomModeTimer","get_IsFreedomTimerPause","UpdateGameTimer","GameMasterTimer","_gameMasterTime","_gameMasterPreTime","_gameMasterTimeD","_gameMasterPreTimeD","_gameMasterFrame","_gameMasterAddFrame"},
             ["Monitor.Entry.Parts.Screens.DoneEntry"]=new[]{"IsWeekdayBonus"},
             ["Net.Packet.Mai2.PacketUpsertUserAll"]=new[]{"ToUserAll","Convert",".ctor","Proc"},
             ["Net.Packet.Mai2.PacketUploadUserPlaylog"]=new[]{".ctor","Proc"},

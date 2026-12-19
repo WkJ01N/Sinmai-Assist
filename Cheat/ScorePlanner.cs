@@ -11,11 +11,25 @@ public enum MinimumCombo { None, FC, FCPlus, AP, APPlus }
 // No Unity/game calls: inputs are copied on the game thread; search runs on a worker.
 internal static class ScorePlanner
 {
+    internal enum JudgeProfile
+    {
+        Auto = 0,
+        Tap = 1,
+        Hold = 2,
+        TouchHold = 3,
+        Slide = 4,
+        Touch = 5,
+        Break = 6,
+        Ex = 7,
+        ExSlide = 8
+    }
+
     internal sealed class Note
     {
         public int Index;
         public int Kind;
         public bool Ex;
+        public JudgeProfile Profile;
         public float Time;
         public bool ForceMiss;
         public int? FixedTiming;
@@ -86,17 +100,24 @@ internal static class ScorePlanner
         for (int i = 0; i < choices.Length; i++)
         {
             var note = request.Notes[i];
+            var profile = ResolveProfile(note);
             if (note.ForceMiss && request.Minimum != MinimumCombo.None)
                 return Fail("Forced Miss conflicts with the minimum combo restriction.");
             var equivalent = new Dictionary<long, List<int>>();
             if (note.FixedTiming.HasValue && (note.FixedTiming < 0 || note.FixedTiming >= 15 ||
-                !Allowed(note.FixedTiming.Value, request.Minimum, note.Ex)))
+                !ComboAllowed(note.FixedTiming.Value, request.Minimum)))
                 return Fail("Existing judgements violate the requested combo restriction.");
             for (int timing = 0; timing < 15; timing++)
             {
-                if (note.FixedTiming.HasValue && timing != note.FixedTiming.Value) continue;
-                bool miss = timing == 0 || timing == 14;
-                if (note.ForceMiss ? !miss : !Allowed(timing, request.Minimum, note.Ex)) continue;
+                if (note.FixedTiming.HasValue)
+                {
+                    if (timing != note.FixedTiming.Value) continue;
+                }
+                else
+                {
+                    bool miss = timing == 0 || timing == 14;
+                    if (note.ForceMiss ? (!miss || !NativeAllowed(timing, profile)) : !Allowed(timing, request.Minimum, profile)) continue;
+                }
                 long loss = checked(100 * (bonus == 0 ? 1 : bonus) *
                     (request.Scores[note.Kind, 7] - (long)request.Scores[note.Kind, timing]));
                 if (note.Kind == 3)
@@ -322,7 +343,7 @@ internal static class ScorePlanner
             if ((step & 63) == 0 && cancellation.IsCancellationRequested) return false;
             if (sum >= low && sum <= high) return true;
 
-            long desiredDelta = sum < low ? (target - sum) : (target - sum);
+            long desiredDelta = target - sum;
             long minDelta = low - sum;
             long maxDelta = high - sum;
             bool needMore = sum < low;
@@ -609,26 +630,46 @@ internal static class ScorePlanner
     {
         var variants = choice.Timings;
         if (variants.Length == 1) return variants[0];
+        var profile = ResolveProfile(note);
 
         // Normal note Perfect (5,6,7,8,9): realistic Critical ratio instead of uniform 1/5 (which ruined DX score).
         if (note.Kind != 3 && choice.Tier == Tier.Perfect)
         {
-            double critProb = targetAchievement >= 100.5 ? 0.86
-                : targetAchievement >= 100.0 ? 0.82
-                : targetAchievement >= 99.0 ? 0.78
-                : targetAchievement >= 97.0 ? 0.74
-                : 0.68;
+            // Touch / TouchHold have a +-9f Critical window and no Fast Perfect, so Critical strongly dominates.
+            bool isTouch = profile == JudgeProfile.Touch || profile == JudgeProfile.TouchHold;
+            double critProb = isTouch
+                ? (targetAchievement >= 100.5 ? 0.985
+                    : targetAchievement >= 100.0 ? 0.975
+                    : targetAchievement >= 99.0 ? 0.965
+                    : targetAchievement >= 97.0 ? 0.955
+                    : 0.94)
+                : (targetAchievement >= 100.5 ? 0.86
+                    : targetAchievement >= 100.0 ? 0.82
+                    : targetAchievement >= 99.0 ? 0.78
+                    : targetAchievement >= 97.0 ? 0.74
+                    : 0.68);
             double total = 0;
             var weights = new double[variants.Length];
             for (int i = 0; i < variants.Length; i++)
             {
                 int t = variants[i];
-                double w = t == 7 ? critProb
-                    : t == 6 ? (1.0 - critProb) * fastBias * 0.68
-                    : t == 8 ? (1.0 - critProb) * (1.0 - fastBias) * 0.68
-                    : t == 5 ? (1.0 - critProb) * fastBias * 0.32
-                    : t == 9 ? (1.0 - critProb) * (1.0 - fastBias) * 0.32
-                    : 0.05;
+                double w;
+                if (isTouch)
+                {
+                    w = t == 7 ? critProb
+                        : t == 8 ? (1.0 - critProb) * 0.72
+                        : t == 9 ? (1.0 - critProb) * 0.28
+                        : 0.01;
+                }
+                else
+                {
+                    w = t == 7 ? critProb
+                        : t == 6 ? (1.0 - critProb) * fastBias * 0.68
+                        : t == 8 ? (1.0 - critProb) * (1.0 - fastBias) * 0.68
+                        : t == 5 ? (1.0 - critProb) * fastBias * 0.32
+                        : t == 9 ? (1.0 - critProb) * (1.0 - fastBias) * 0.32
+                        : 0.05;
+                }
                 weights[i] = w;
                 total += w;
             }
@@ -688,14 +729,59 @@ internal static class ScorePlanner
         return variants[variants.Length - 1];
     }
 
-    private static bool Allowed(int timing, MinimumCombo minimum, bool ex)
+    // Native reachable ETiming masks verified against SDGB 1.60.01 Assembly-CSharp.dll
+    // (NoteJudge.judgeParamTbl, NoteJudge.holdJudgeParam, Monitor.SlideRoot.Judge).
+    private const int MaskAll = 0x7FFF;
+    private const int MaskEx = (1 << 0) | (1 << 7) | (1 << 14);
+    private const int MaskExSlide = (1 << 7) | (1 << 14);
+    private const int MaskSlide = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+    private const int MaskTouch = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+    private const int MaskHold = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 10) | (1 << 13) | (1 << 14);
+    private const int MaskTouchHold = (1 << 7) | (1 << 8) | (1 << 10) | (1 << 13) | (1 << 14);
+
+    internal static JudgeProfile ResolveProfile(Note note)
     {
-        if (ex && timing != 0 && timing != 7 && timing != 14) return false;
+        if (note.Profile != JudgeProfile.Auto) return note.Profile;
+        if (note.Ex) return note.Kind == 2 ? JudgeProfile.ExSlide : JudgeProfile.Ex;
+        return note.Kind switch
+        {
+            0 => JudgeProfile.Tap,
+            1 => JudgeProfile.Hold,
+            2 => JudgeProfile.Slide,
+            3 => JudgeProfile.Break,
+            4 => JudgeProfile.Touch,
+            _ => JudgeProfile.Tap
+        };
+    }
+
+    internal static bool NativeAllowed(int timing, JudgeProfile profile)
+    {
+        if (timing < 0 || timing >= 15) return false;
+        int mask = profile switch
+        {
+            JudgeProfile.Ex => MaskEx,
+            JudgeProfile.ExSlide => MaskExSlide,
+            JudgeProfile.Slide => MaskSlide,
+            JudgeProfile.Touch => MaskTouch,
+            JudgeProfile.Hold => MaskHold,
+            JudgeProfile.TouchHold => MaskTouchHold,
+            _ => MaskAll
+        };
+        return (mask & (1 << timing)) != 0;
+    }
+
+    private static bool ComboAllowed(int timing, MinimumCombo minimum)
+    {
         if (minimum == MinimumCombo.None) return true;
         if (timing == 0 || timing == 14) return false;
         if (minimum == MinimumCombo.FC) return true;
         if (timing == 1 || timing == 13) return false;
         return minimum < MinimumCombo.AP || (timing >= 5 && timing <= 9);
+    }
+
+    private static bool Allowed(int timing, MinimumCombo minimum, JudgeProfile profile)
+    {
+        return NativeAllowed(timing, profile) && ComboAllowed(timing, minimum);
     }
 
     private static Result Fail(string message) => new Result { Error = message };

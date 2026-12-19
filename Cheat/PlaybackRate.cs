@@ -11,12 +11,14 @@ internal static class PlaybackRate
         PracticeLoop.Session ? PracticeLoop.ActiveSpeed :
         SinmaiAssist.MainConfig.Cheat.SpeedHack.Enable ? SpeedHack.GetCurrentSpeed() : 1;
     public static float MusicPitch => PracticeLoop.Session && PracticeLoop.ActivePreservePitch ? 0 :
-        (float)(1200 * Math.Log(Effective,2));
+        Math.Max(-2400f, Math.Min(2400f, (float)(1200 * Math.Log(Effective,2))));
     public static float ForPlayer(int id) => id==(int)SoundManager.PlayerID.Music ? Effective :
-        SinmaiAssist.MainConfig.ModSetting.SafeMode || !SinmaiAssist.MainConfig.Cheat.SpeedHack.Enable ? 1 : SpeedHack.GetCurrentSpeed();
+        SinmaiAssist.MainConfig.ModSetting.SafeMode || !SinmaiAssist.MainConfig.Cheat.SpeedHack.Enable ? 1 :
+        (SpeedHackBgmPitchPatch.IsScaledPlayer(id) ? SpeedHack.GetCurrentSpeed() : 1);
     public static void Refresh()
     {
         if (PlaySession.Owner != null) NotesManager.UpdateTimer();
+        PlaySession.SyncMovieSpeed();
         SpeedHackBgmPitchPatch.UpdateActiveBgmPitch(MusicPitch);
     }
 }

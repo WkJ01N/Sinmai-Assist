@@ -16,6 +16,8 @@ public static class SpeedHack
     public const float Step = 0.1f;
     public const float MinSpeed = 0.1f;
     public const float DefaultSpeed = 1.0f;
+    public const float MaxTimeScale = 100.0f;
+    public const float MaxAudioPitchCents = 2400.0f;
     private static bool _ownsTimeScale;
     private static float _previousTimeScale;
     private static float _appliedTimeScale;
@@ -54,6 +56,7 @@ public static class SpeedHack
         if (PlaySession.Owner != null) NotesManager.UpdateTimer();
         SpeedHackAudioClockPatch.Flush();
         ApplyGlobalSpeedState();
+        PlaySession.SyncMovieSpeed();
 
         try
         {
@@ -82,17 +85,23 @@ public static class SpeedHack
         return !SinmaiAssist.MainConfig.ModSetting.SafeMode && (PracticeLoop.Session || config.Enable && (IsInChartPlay() || config.EnableGlobalSpeed));
     }
 
-    public static bool ShouldApplyTimeScale()
+    public static bool IsGlobalSpeedActive()
     {
         var config = SinmaiAssist.MainConfig.Cheat.SpeedHack;
-        return !SinmaiAssist.MainConfig.ModSetting.SafeMode && config.Enable && config.EnableGlobalSpeed && !IsInChartPlay();
+        return !SinmaiAssist.MainConfig.ModSetting.SafeMode && config.Enable && config.EnableGlobalSpeed && !PracticeLoop.Session;
+    }
+
+    public static bool ShouldApplyTimeScale()
+    {
+        return IsGlobalSpeedActive() && !PlaySession.Paused;
     }
 
     public static void ApplyGlobalSpeedState()
     {
+        PlaySession.SyncMovieSpeed();
         if (!ShouldApplyTimeScale()) { RestoreGlobalSpeed(); return; }
         if (!_ownsTimeScale) { _previousTimeScale = Time.timeScale; _ownsTimeScale = true; }
-        _appliedTimeScale = GetCurrentSpeed();
+        _appliedTimeScale = Mathf.Clamp(PlaybackRate.Effective, MinSpeed, MaxTimeScale);
         Time.timeScale = _appliedTimeScale;
     }
 
@@ -110,7 +119,13 @@ public static class SpeedHack
 
     public static float GetPitchCents()
     {
-        return (float)(1200.0 * Math.Log(GetCurrentSpeed(), 2.0));
+        return ClampPitchCents((float)(1200.0 * Math.Log(GetCurrentSpeed(), 2.0)));
+    }
+
+    public static float ClampPitchCents(float cents)
+    {
+        if (float.IsNaN(cents) || float.IsInfinity(cents)) return 0f;
+        return Mathf.Clamp(cents, -MaxAudioPitchCents, MaxAudioPitchCents);
     }
 
     public static void NotifyCurrentSpeed()
@@ -123,14 +138,48 @@ public static class SpeedHack
 
 internal static class SpeedHackGameClockPatch
 {
+    private static readonly FieldInfo MasterTimer = AccessTools.Field(typeof(GameManager), "GameMasterTimer");
+    private static readonly FieldInfo MasterTime = AccessTools.Field(typeof(GameManager), "_gameMasterTime");
+    private static readonly FieldInfo MasterPreTime = AccessTools.Field(typeof(GameManager), "_gameMasterPreTime");
+    private static readonly FieldInfo MasterTimeD = AccessTools.Field(typeof(GameManager), "_gameMasterTimeD");
+    private static readonly FieldInfo MasterPreTimeD = AccessTools.Field(typeof(GameManager), "_gameMasterPreTimeD");
+    private static readonly FieldInfo MasterFrame = AccessTools.Field(typeof(GameManager), "_gameMasterFrame");
+    private static readonly FieldInfo MasterAddFrame = AccessTools.Field(typeof(GameManager), "_gameMasterAddFrame");
+    internal static readonly RateClock Clock = new RateClock();
+
+    public static bool UnifiedCompatible => MasterTimer != null && MasterTime != null && MasterPreTime != null &&
+        MasterTimeD != null && MasterPreTimeD != null && MasterFrame != null && MasterAddFrame != null;
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(GameManager), "UpdateGameTimer")]
+    private static void UpdateGameTimerPostfix()
+    {
+        if (!UnifiedCompatible) return;
+        if (!(MasterTimer.GetValue(null) is Stopwatch sw)) return;
+        double rawMsec = (double)sw.ElapsedTicks * 1000.0 / Stopwatch.Frequency;
+        double rate = SpeedHack.ShouldScaleGameClock() ? PlaybackRate.Effective : 1.0;
+        if (!Clock.Initialized)
+        {
+            Clock.Reset(rawMsec, rawMsec, rate);
+        }
+        double prev = Clock.Position;
+        double curr = Clock.Sample(rawMsec, rate);
+        double delta = Math.Max(0.0, curr - prev);
+
+        MasterPreTime.SetValue(null, (long)prev);
+        MasterTime.SetValue(null, (long)curr);
+        MasterPreTimeD.SetValue(null, prev);
+        MasterTimeD.SetValue(null, curr);
+        MasterFrame.SetValue(null, (float)curr / 16.666666f);
+        MasterAddFrame.SetValue(null, (float)delta / 16.666666f);
+    }
+
+    // Fallback delta scalers if future game builds rename GameManager's private timer fields.
     [HarmonyPostfix]
     [HarmonyPatch(typeof(GameManager), "GetGameMSecAddD")]
     private static void GetGameMSecAddDPostfix(ref double __result)
     {
-        if (!SpeedHack.ShouldScaleGameClock())
-        {
-            return;
-        }
+        if (UnifiedCompatible || !SpeedHack.ShouldScaleGameClock()) return;
         __result *= PlaybackRate.Effective;
     }
 
@@ -138,10 +187,7 @@ internal static class SpeedHackGameClockPatch
     [HarmonyPatch(typeof(GameManager), "GetGameMSecAdd")]
     private static void GetGameMSecAddPostfix(ref long __result)
     {
-        if (!SpeedHack.ShouldScaleGameClock())
-        {
-            return;
-        }
+        if (UnifiedCompatible || !SpeedHack.ShouldScaleGameClock()) return;
         __result = (long)(__result * PlaybackRate.Effective);
     }
 
@@ -149,10 +195,7 @@ internal static class SpeedHackGameClockPatch
     [HarmonyPatch(typeof(GameManager), "GetGameFrameAdd")]
     private static void GetGameFrameAddPostfix(ref float __result)
     {
-        if (!SpeedHack.ShouldScaleGameClock())
-        {
-            return;
-        }
+        if (UnifiedCompatible || !SpeedHack.ShouldScaleGameClock()) return;
         __result *= PlaybackRate.Effective;
     }
 }
@@ -166,9 +209,14 @@ internal static class SpeedHackBgmPitchPatch
         (int)SoundManager.PlayerID.Sound_Sepalate_Right
     };
 
-    private static float NormalPitch => SinmaiAssist.MainConfig.ModSetting.SafeMode || !SinmaiAssist.MainConfig.Cheat.SpeedHack.Enable ? 0 : SpeedHack.GetPitchCents();
+    private static readonly FieldInfo PlayersField = AccessTools.Field(typeof(SoundCtrl), "_players");
+    private static readonly FieldInfo PlayerField = PlayersField?.FieldType.IsGenericType == true
+        ? AccessTools.Field(PlayersField.FieldType.GetGenericArguments()[1], "Player")
+        : null;
+    private static float NormalPitch => SinmaiAssist.MainConfig.ModSetting.SafeMode || !SinmaiAssist.MainConfig.Cheat.SpeedHack.Enable ? 0f : SpeedHack.GetPitchCents();
     private static SoundCtrl _activeSoundCtrl;
     private static float _lastPitchCents = float.NaN;
+    private static bool _lastGlobalAudio;
     private static bool _loggedPitchApplied = false;
     private static bool _loggedPitchFailed = false;
     private static readonly System.Collections.Generic.Dictionary<System.Type, (MethodInfo setPitchFloat, MethodInfo setPitchInt, MethodInfo updateAll)> MethodCache = new();
@@ -177,18 +225,23 @@ internal static class SpeedHackBgmPitchPatch
     [HarmonyPatch(typeof(SoundCtrl), "Play")]
     private static void PlayPostfix(SoundCtrl __instance, SoundCtrl.PlaySetting setting)
     {
-        if (!IsBgmPlayer(setting.PlayerID))
+        if (!IsAudioSpeedCandidate(setting.PlayerID))
         {
             return;
         }
 
         _activeSoundCtrl = __instance;
-        float pitchCents = setting.PlayerID == (int)SoundManager.PlayerID.Music ? PlaybackRate.MusicPitch : NormalPitch;
+        if (!IsScaledPlayer(setting.PlayerID))
+        {
+            if (_lastGlobalAudio) ApplyPitch(_activeSoundCtrl, setting.PlayerID, 0f, false);
+            return;
+        }
+        float pitchCents = PitchForPlayer(setting.PlayerID, PlaybackRate.MusicPitch);
         SpeedHackAudioClockPatch.Reset(setting.PlayerID, setting.StartTime);
         ApplyPitch(_activeSoundCtrl, setting.PlayerID, pitchCents, true);
     }
 
-    public static void UpdateActiveBgmPitch(float pitchCents)
+    public static void UpdateActiveBgmPitch(float musicPitchCents)
     {
         if (_activeSoundCtrl == null)
         {
@@ -202,14 +255,28 @@ internal static class SpeedHackBgmPitchPatch
             }
         }
 
-        bool hasChange = !Mathf.Approximately(_lastPitchCents, pitchCents);
+        bool globalAudio = SpeedHack.IsGlobalSpeedActive();
+        bool hasChange = !Mathf.Approximately(_lastPitchCents, musicPitchCents) || _lastGlobalAudio != globalAudio;
 
-        for (int i = 0; i < BgmPlayerIds.Length; i++)
+        IDictionary players = GetPlayers(_activeSoundCtrl);
+        if (players != null)
         {
-            ApplyPitch(_activeSoundCtrl, BgmPlayerIds[i], BgmPlayerIds[i] == (int)SoundManager.PlayerID.Music ? pitchCents : NormalPitch, hasChange);
+            foreach (object key in players.Keys)
+            {
+                if (!(key is int playerId) || !IsAudioSpeedCandidate(playerId)) continue;
+                ApplyPitch(players, playerId, PitchForPlayer(playerId, musicPitchCents), hasChange);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < BgmPlayerIds.Length; i++)
+            {
+                ApplyPitch(_activeSoundCtrl, BgmPlayerIds[i], PitchForPlayer(BgmPlayerIds[i], musicPitchCents), hasChange);
+            }
         }
 
-        _lastPitchCents = pitchCents;
+        _lastPitchCents = musicPitchCents;
+        _lastGlobalAudio = globalAudio;
     }
 
     internal static bool IsBgmPlayer(int playerId)
@@ -224,19 +291,54 @@ internal static class SpeedHackBgmPitchPatch
         return false;
     }
 
+    // Covers Music, BGM, System/Adv voices, Voice, PartnerVoice, Jingle, and Menu SE for both 1P and 2P,
+    // excluding high-frequency in-game judgement SE slots (17..41, 52..75).
+    internal static bool IsAudioSpeedCandidate(int playerId)
+    {
+        if (IsBgmPlayer(playerId)) return true;
+        if (playerId >= (int)SoundManager.PlayerID.SystemStart && playerId <= (int)SoundManager.PlayerID.LoopSeEnd) return true;
+        if (playerId >= (int)SoundManager.PlayerID.Sound_Sepalate_Right && playerId <= (int)SoundManager.PlayerID.Sound_Sepalate_Right + 9) return true;
+        return false;
+    }
+
+    internal static bool IsScaledPlayer(int playerId)
+    {
+        if (IsBgmPlayer(playerId)) return true;
+        return SpeedHack.IsGlobalSpeedActive() && IsAudioSpeedCandidate(playerId);
+    }
+
+    private static float PitchForPlayer(int playerId, float musicPitchCents)
+    {
+        if (playerId == (int)SoundManager.PlayerID.Music) return SpeedHack.ClampPitchCents(musicPitchCents);
+        if (IsBgmPlayer(playerId)) return SpeedHack.ClampPitchCents(NormalPitch);
+        return SpeedHack.IsGlobalSpeedActive() ? SpeedHack.ClampPitchCents(NormalPitch) : 0f;
+    }
+
+    private static IDictionary GetPlayers(SoundCtrl soundCtrl)
+    {
+        if (soundCtrl == null) return null;
+        return PlayersField != null
+            ? PlayersField.GetValue(soundCtrl) as IDictionary
+            : Traverse.Create(soundCtrl).Field("_players").GetValue<IDictionary>();
+    }
+
     private static void ApplyPitch(SoundCtrl soundCtrl, int playerId, float pitchCents, bool hasChange)
+    {
+        ApplyPitch(GetPlayers(soundCtrl), playerId, pitchCents, hasChange);
+    }
+
+    private static void ApplyPitch(IDictionary players, int playerId, float pitchCents, bool hasChange)
     {
         try
         {
-            if (soundCtrl == null) return;
-
-            IDictionary players = Traverse.Create(soundCtrl).Field("_players").GetValue<IDictionary>();
             if (players == null || !players.Contains(playerId)) return;
 
             object playerObj = players[playerId];
             if (playerObj == null) return;
 
-            object player = Traverse.Create(playerObj).Field("Player").GetValue<object>();
+            object player = PlayerField != null
+                ? PlayerField.GetValue(playerObj)
+                : Traverse.Create(playerObj).Field("Player").GetValue<object>();
             if (player == null) return;
 
             System.Type playerType = player.GetType();
@@ -250,16 +352,17 @@ internal static class SpeedHackBgmPitchPatch
                 MethodCache[playerType] = methods;
             }
 
+            float safePitch = SpeedHack.ClampPitchCents(pitchCents);
             bool pitchApplied = false;
 
             if (methods.setPitchFloat != null)
             {
-                methods.setPitchFloat.Invoke(player, new object[] { pitchCents });
+                methods.setPitchFloat.Invoke(player, new object[] { safePitch });
                 pitchApplied = true;
             }
             else if (methods.setPitchInt != null)
             {
-                methods.setPitchInt.Invoke(player, new object[] { Mathf.RoundToInt(pitchCents) });
+                methods.setPitchInt.Invoke(player, new object[] { Mathf.RoundToInt(safePitch) });
                 pitchApplied = true;
             }
 
@@ -270,7 +373,7 @@ internal static class SpeedHackBgmPitchPatch
 
             if (hasChange && pitchApplied && !_loggedPitchApplied)
             {
-                MelonLogger.Msg($"SpeedHack pitch hook applied. player={playerId}, cents={pitchCents:0.##}");
+                MelonLogger.Msg($"SpeedHack pitch hook applied. player={playerId}, cents={safePitch:0.##}");
                 _loggedPitchApplied = true;
                 _loggedPitchFailed = false;
             }

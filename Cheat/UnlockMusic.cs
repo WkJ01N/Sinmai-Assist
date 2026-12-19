@@ -8,11 +8,13 @@ public class UnlockMusic
 {
     [HarmonyPostfix]
     [HarmonyPatch(typeof(NotesListManager), "IsUnlockBase")]
-    public static void UnlockBase(ref bool __result,ref int id, ref int index)
+    public static void UnlockBase(ref bool __result, ref int id, ref int index)
     {
-        if (__result == false && SinmaiAssist.MainConfig.Cheat.UnlockMusic.SaveToUserData)
+        var user = User.GetUserData(index);
+        if (user == null || !user.IsEntry) return;
+        if (!__result && SinmaiAssist.MainConfig.Cheat.UnlockMusic.SaveToUserData)
         {
-            User.GetUserData(index).AddUnlockMusic(UserData.MusicUnlock.Base, id);
+            user.AddUnlockMusic(UserData.MusicUnlock.Base, id);
         }
         __result = true;
     }

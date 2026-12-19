@@ -30,8 +30,11 @@ public class Style
 
     public readonly GUIStyle ErrorMessage = new GUIStyle()
     {
+        wordWrap = true,
         normal = new GUIStyleState() { textColor = Color.red }
     };
+
+    private GUIStyle _text;
 
     public GUIStyle Button
     {
@@ -46,12 +49,16 @@ public class Style
     {
         get
         {
-            return new GUIStyle(UnityEngine.GUI.skin.label)
+            if (_text == null)
             {
-                fontSize = 12,
-                wordWrap = true,
-                alignment = TextAnchor.MiddleLeft
-            };
+                _text = new GUIStyle(UnityEngine.GUI.skin.label)
+                {
+                    fontSize = 12,
+                    wordWrap = true,
+                    alignment = TextAnchor.MiddleLeft
+                };
+            }
+            return _text;
         }
     }
 
