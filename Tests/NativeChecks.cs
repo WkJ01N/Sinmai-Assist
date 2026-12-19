@@ -116,7 +116,7 @@ internal static class NativeChecks
         RequireConstructor("Net.Packet.Mai2.PacketUpsertUserAll","System.Int32","Manager.UserData","System.Int32",done,error);
         RequireConstructor("Net.Packet.Mai2.PacketUpsertUserAll","System.Int32","System.UInt64","Net.VO.Mai2.UserAll","System.Collections.Generic.List`1<Net.VO.Mai2.UserPlaylog>",done,error);
         RequireConstructor("Net.Packet.Mai2.PacketUploadUserPlaylog","System.UInt64","Net.VO.Mai2.UserPlaylog",done,error);
-        RequireConstructor("Manager.UserDatas.UserRate","System.Int32","System.Int32","System.UInt32","System.UInt32");
+        RequireConstructor("Manager.UserDatas.UserRate","System.Int32","System.Int32","System.UInt32","System.UInt32","DB.PlayComboflagID");
         foreach(var pair in new[]{("Process.MusicSelectProcess+MainSequence","Update",3),("Process.MusicSelectProcess+MainSequence","ReleaseWait",4),
             ("Process.NextTrackProcess+NextTrackMode","NextTrack",0),("Process.UnlockProcess+UnlockSequence","DispEnd",4),("DB.PlayComboflagID","AllPerfectPlus",4),
             ("Manager.SoundManager+PlayerID","Music",2),("Manager.SoundManager+PlayerID","SystemStart",3),

@@ -46,19 +46,30 @@ internal static class ScorePlanAdapter
         return true;
     }
 
-    public static Plan[] Capture(FastSkip.SkipMode mode, int custom, bool forceMiss, string targetRank = null, MinimumCombo? minimum = null, bool lockJudged = false)
+    public static Plan[] Capture(FastSkip.SkipMode mode, int custom, bool forceMiss, string targetRank = null, MinimumCombo? minimum = null, bool lockJudged = false, decimal? customLower = null, decimal? customUpper = null)
     {
         var config = SinmaiAssist.MainConfig.Cheat.RandomSkip;
         decimal lower = 0, upper = 101;
         bool highest = true;
         if (mode == FastSkip.SkipMode.Random)
         {
-            string rankText = (targetRank ?? config.TargetRank ?? "SSS").Replace("+", "P");
-            if (!Enum.TryParse("Rank_" + rankText, true, out MusicClearrankID rank) || !rank.IsValid())
-                throw new InvalidOperationException("Invalid randomSkip.targetRank.");
-            lower = GameManager.ConvAchiveIntToDecimal(rank.GetAchvement());
-            highest = rank == MusicClearrankID.Rank_SSSP;
-            upper = highest ? 101m : GameManager.ConvAchiveIntToDecimal(((MusicClearrankID)((int)rank + 1)).GetAchvement());
+            if (customLower.HasValue || customUpper.HasValue)
+            {
+                if (!customLower.HasValue || !customUpper.HasValue || customLower.Value < 0m || customUpper.Value > 101m || customLower.Value > customUpper.Value)
+                    throw new InvalidOperationException("Invalid custom score range (must be 0 to 101, Min <= Max).");
+                lower = customLower.Value;
+                upper = customUpper.Value;
+                highest = true;
+            }
+            else
+            {
+                string rankText = (targetRank ?? config.TargetRank ?? "SSS").Replace("+", "P");
+                if (!Enum.TryParse("Rank_" + rankText, true, out MusicClearrankID rank) || !rank.IsValid())
+                    throw new InvalidOperationException("Invalid randomSkip.targetRank.");
+                lower = GameManager.ConvAchiveIntToDecimal(rank.GetAchvement());
+                highest = rank == MusicClearrankID.Rank_SSSP;
+                upper = highest ? 101m : GameManager.ConvAchiveIntToDecimal(((MusicClearrankID)((int)rank + 1)).GetAchvement());
+            }
         }
         var table = new uint[6, 15];
         for (int kind = 0; kind < 6; kind++)

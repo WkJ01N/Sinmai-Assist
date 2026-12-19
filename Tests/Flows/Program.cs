@@ -325,8 +325,42 @@ internal static class Program
         }
         RankAutoPlay.Verify();Check(RankAutoPlay.Status.StartsWith("Rank plan verified"),"verification tolerates decimal arithmetic rounding without changing result");
         await RankSelectionChecks();
+        await CustomRangeFlowChecks();
         MuteHookChecks.Run();
         Console.WriteLine($"PASS: {_checks} production timeline/practice/rank flow checks with native-boundary doubles (not in-game validation).");
+    }
+    private static async Task CustomRangeFlowChecks()
+    {
+        var process=World();
+        var reader=NotesManager.Instance(0).Reader;
+        reader.Notes=new();
+        for(int i=0;i<100;i++)reader.Notes.Add(new(){indexNote=i,time=new(){msec=1000+i*100},end=new(){msec=1000+i*100}});
+        RankAutoPlay.UseCustomRange=true;RankAutoPlay.CustomLower=100.5m;RankAutoPlay.CustomUpper=100.6m;RankAutoPlay.CustomInputValid=true;
+        ScorePlanAdapter.Source=()=>{
+            var plans=Plans();
+            var realScores=new uint[6,15];
+            uint[][] rows={
+                new uint[]{0,250,400,400,400,500,500,500,500,500,400,400,400,250,0},
+                new uint[]{0,500,800,800,800,1000,1000,1000,1000,1000,800,800,800,500,0},
+                new uint[]{0,750,1200,1200,1200,1500,1500,1500,1500,1500,1200,1200,1200,750,0},
+                new uint[]{0,1000,1250,1500,2000,2500,2500,2500,2500,2500,2000,1500,1250,1000,0},
+                new uint[]{0,250,400,400,400,500,500,500,500,500,400,400,400,250,0},
+                new uint[]{0,30,40,40,40,50,75,100,75,50,40,40,40,30,0}
+            };
+            for(int k=0;k<6;k++)for(int t=0;t<15;t++)realScores[k,t]=rows[k][t];
+            plans[0].Request.Scores=realScores;
+            plans[0].Request.Notes=Enumerable.Range(0,100).Select(i=>new ScorePlanner.Note{Index=i,Kind=i<10?3:0}).ToArray();
+            plans[0].Score.Results=new JudgeResultSt[100];
+            return plans;
+        };
+        RankAutoPlay.Request();Call(typeof(PlaySession),"Update",process);await Drain(process);
+        Check(ScorePlanAdapter.LastCustomLower==100.5m && ScorePlanAdapter.LastCustomUpper==100.6m,"custom range passed through to ScorePlanAdapter.Capture");
+        Check(RankAutoPlay.Active && RankAutoPlay.ActiveTarget.Contains("100.5%-100.6%"),"custom range activates with formatted interval label: "+RankAutoPlay.Status);
+        RankAutoPlay.Cancel(true);
+        RankAutoPlay.CustomLower=100.7m;RankAutoPlay.CustomUpper=100.5m;bool invalidRejected=false;
+        try{RankAutoPlay.Request();}catch(InvalidOperationException){invalidRejected=true;}
+        Check(invalidRejected && !RankAutoPlay.Requested,"inverted custom range rejected before arming");
+        RankAutoPlay.UseCustomRange=false;RankAutoPlay.CustomLower=100.5m;RankAutoPlay.CustomUpper=100.6m;RankAutoPlay.CustomInputValid=true;
     }
     private static async Task RankSelectionChecks()
     {

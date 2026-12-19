@@ -27,6 +27,7 @@ internal static class Program
         for (int k = 0; k < 6; k++) for (int t = 0; t < 15; t++) Scores[k, t] = rows[k][t];
         TestFixedJudgements();
         TestTheoryTargets();
+        TestRealisticDistribution();
         if (args.Length > 0) { NativeChecks.Run(args[0]); VerifyGameTable(args[0]); }
         if (args.Length > 1) TestRealCharts(args[1]);
         if (args.Length > 2)
@@ -130,6 +131,82 @@ internal static class Program
         request.Lower=100;request.Upper=100;request.IncludeUpper=true;
         Check(ScorePlanner.Generate(request).Success,"no-BREAK native theory is 100%, not forced to 101%");
         Console.WriteLine("PASS: AP+ native theoretical-score semantics and exclusion from ordinary probability outcomes.");
+    }
+
+    private static void TestRealisticDistribution()
+    {
+        // Build a realistic 900-note maimai chart: ~500 Tap, ~100 Hold, ~120 Slide, ~140 Touch, ~40 Break (with EX notes).
+        var notes = new List<ScorePlanner.Note>();
+        void AddKind(int count, int kind, int exEvery = 0)
+        {
+            for (int i = 0; i < count; i++)
+                notes.Add(new ScorePlanner.Note { Index = notes.Count, Kind = kind, Ex = exEvery > 0 && (i % exEvery == 0), Time = notes.Count * 120f });
+        }
+        AddKind(500, 0, 12);
+        AddKind(100, 1, 10);
+        AddKind(120, 2, 0);
+        AddKind(140, 4, 0);
+        AddKind(40, 3, 8);
+        var chart = notes.ToArray();
+
+        // 1. Narrow custom score intervals such as 100.5 ~ 100.6.
+        var intervals = new (decimal lo, decimal hi)[] { (100.5m, 100.6m), (100.1m, 100.2m), (99.0m, 99.2m), (97.0m, 97.5m), (93.0m, 94.0m) };
+        foreach (var (lo, hi) in intervals)
+        {
+            for (int seed = 1; seed <= 8; seed++)
+            {
+                var res = Generate(chart, lo, hi, MinimumCombo.None, seed, inclusive: true);
+                Check(res.Success, $"custom interval [{lo}, {hi}] seed {seed} failed: {res.Error}");
+                Validate(chart, res, lo, hi, MinimumCombo.None, inclusive: true);
+
+                int normalPerf = 0, normalCrit = 0, great = 0, good = 0, miss = 0, breakMiss = 0, breakLow = 0;
+                for (int i = 0; i < chart.Length; i++)
+                {
+                    int t = res.Timings[i];
+                    if (chart[i].Kind != 3 && t >= 5 && t <= 9) { normalPerf++; if (t == 7) normalCrit++; }
+                    if (t >= 2 && t <= 12 && (t < 5 || t > 9)) great++;
+                    if (t == 1 || t == 13) good++;
+                    if (t == 0 || t == 14) { miss++; if (chart[i].Kind == 3) breakMiss++; }
+                    if (chart[i].Kind == 3 && (t == 1 || t == 2 || t == 12 || t == 13)) breakLow++;
+                }
+                double critRatio = normalPerf > 0 ? (double)normalCrit / normalPerf : 1.0;
+                Check(critRatio >= 0.60, $"unrealistic Critical ratio {critRatio:P1} on [{lo}, {hi}]");
+                if (lo >= 100.5m)
+                {
+                    Check(critRatio >= 0.78, $"high-score Critical ratio too low: {critRatio:P1}");
+                    Check(breakMiss == 0, $"100.5+ should not have Break Miss (got {breakMiss})");
+                    Check(miss <= 1, $"100.5+ should have at most 1 Miss (got {miss})");
+                    Check(good <= 2, $"100.5+ should have at most 2 Good (got {good})");
+                    Check(breakLow == 0, $"100.5+ should not drop Break to 1000/1250 (got {breakLow})");
+                }
+                if (lo >= 97.0m && lo <= 99.5m)
+                {
+                    Check(great > good, $"mid-high score [{lo},{hi}] should have Great ({great}) > Good ({good})");
+                    Check(great > miss, $"mid-high score [{lo},{hi}] should have Great ({great}) > Miss ({miss})");
+                }
+            }
+        }
+
+        // Print one sample 100.5-100.6 breakdown for inspection.
+        var sample = Generate(chart, 100.5m, 100.6m, MinimumCombo.None, 42, inclusive: true);
+        string[] kindNames = { "Tap", "Hold", "Slide", "Break", "Touch" };
+        var summaryParts = new List<string>();
+        for (int k = 0; k < 5; k++)
+        {
+            int c = 0, p = 0, gr = 0, gd = 0, m = 0;
+            for (int i = 0; i < chart.Length; i++)
+            {
+                if (chart[i].Kind != k) continue;
+                int t = sample.Timings[i];
+                if (t == 7) c++;
+                else if (t >= 5 && t <= 9) p++;
+                else if (t >= 2 && t <= 12) gr++;
+                else if (t == 1 || t == 13) gd++;
+                else m++;
+            }
+            summaryParts.Add($"{kindNames[k]}(C:{c},P:{p},Gr:{gr},Gd:{gd},M:{m})");
+        }
+        Console.WriteLine($"PASS: realistic custom-interval distributions. Sample 100.5-100.6 => {sample.Achievement:0.0000}% | " + string.Join(" ", summaryParts));
     }
 
     private static ScorePlanner.Result Generate(ScorePlanner.Note[] notes, decimal lower, decimal upper, MinimumCombo combo, int seed, bool inclusive=false)

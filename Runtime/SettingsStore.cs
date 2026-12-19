@@ -33,7 +33,9 @@ internal static class SettingsStore
             AutoPlayMode=PreferredMode=="Rank" || RankAutoPlay.Requested ? "Rank" : AutoPlay.autoPlayMode.ToString(), DisableModeUpdate=AutoPlay.DisableUpdate,
             SkipMode=FastSkip.Mode.ToString(), CustomAchievement=FastSkip.CustomAchivement, ForceMiss=FastSkip.Force1Miss,
             SkipRank=NormalizeRank(c.Cheat.RandomSkip.TargetRank), SkipCombo=c.Cheat.RandomSkip.MinimumCombo.ToString(),
-            AutoRank=RankAutoPlay.TargetRank, AutoCombo=RankAutoPlay.Minimum.ToString(), ShowInfo=c.ModSetting.ShowInfo,
+            AutoRank=RankAutoPlay.TargetRank, AutoCombo=RankAutoPlay.Minimum.ToString(),
+            AutoUseRange=RankAutoPlay.UseCustomRange, AutoRangeLower=RankAutoPlay.CustomLower, AutoRangeUpper=RankAutoPlay.CustomUpper,
+            ShowInfo=c.ModSetting.ShowInfo,
             ShowFps=c.Common.ShowFPS, ShowPanel=c.ModSetting.ShowPanel, MaskServer=c.ModSetting.MaskTitleServerUrl,
             LoopCount=PracticeLoop.Count, PreRollSeconds=PracticeLoop.PreRoll, IntervalSeconds=PracticeLoop.Interval,
             PracticeSpeed=PracticeLoop.Speed, PreservePracticePitch=PracticeLoop.PreservePitch,
@@ -99,7 +101,8 @@ internal static class SettingsStore
     public static void Save()
     {
         BatchController.RequireIdle();
-        if(!GUI.BatchPanel.InputValid || !PracticeLoop.InputValid || (FastSkip.Mode==FastSkip.SkipMode.Custom && !FastSkip.CustomInputValid))
+        if(!GUI.BatchPanel.InputValid || !PracticeLoop.InputValid || (FastSkip.Mode==FastSkip.SkipMode.Custom && !FastSkip.CustomInputValid) ||
+            (RankAutoPlay.UseCustomRange && !RankAutoPlay.CustomInputValid))
             throw new InvalidOperationException("Correct the invalid batch / practice / custom score inputs before saving.");
         var current = Capture(); current.Validate();
         foreach(var preset in Document.Presets) preset.Settings.Validate();
@@ -135,6 +138,11 @@ internal static class SettingsStore
         GUI.FastSkipPanel.SyncInput();
         RankAutoPlay.TargetRank=settings.AutoRank;
         RankAutoPlay.Minimum=(MinimumCombo)Enum.Parse(typeof(MinimumCombo), settings.AutoCombo);
+        RankAutoPlay.UseCustomRange=settings.AutoUseRange;
+        RankAutoPlay.CustomLower=settings.AutoRangeLower;
+        RankAutoPlay.CustomUpper=settings.AutoRangeUpper;
+        RankAutoPlay.CustomInputValid=true;
+        GUI.AutoPlayPanel.SyncInputs();
         PracticeLoop.Count=settings.LoopCount; PracticeLoop.PreRoll=settings.PreRollSeconds; PracticeLoop.Interval=settings.IntervalSeconds;
         PracticeLoop.Speed=settings.PracticeSpeed; PracticeLoop.PreservePitch=settings.PreservePracticePitch;
         BatchController.Settings=settings.Batch.Copy();

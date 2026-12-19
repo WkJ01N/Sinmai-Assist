@@ -66,7 +66,7 @@ public class AllCollection
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(UserData), "get_PartnerList")]
-    public static void PartnerList(ref List<UserItem> __result, CollectionProcess __instance)
+    public static void PartnerList(ref List<UserItem> __result)
     {
         List<int> list2 = (from i in __result
                            where i.stock > 0
@@ -84,7 +84,7 @@ public class AllCollection
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(UserData), "get_TitleList")]
-    public static void TitleList(ref List<UserItem> __result, CollectionProcess __instance)
+    public static void TitleList(ref List<UserItem> __result)
     {
         List<int> list2 = (from i in __result
                            where i.stock > 0

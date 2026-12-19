@@ -179,7 +179,15 @@ namespace SinmaiAssist.Cheat
         public static bool IsCompatible=true,Allowed=true;
         public static Func<Plan[]> Source;
         public static bool CanGenerate(bool party,out string error){error=Allowed?null:"Unsupported mode";return Allowed;}
-        public static Plan[] Capture(FastSkip.SkipMode mode,int score,bool miss,string target,MinimumCombo? minimum,bool locked)=>Source();
+        public static decimal? LastCustomLower, LastCustomUpper;
+        public static Plan[] Capture(FastSkip.SkipMode mode,int score,bool miss,string target,MinimumCombo? minimum,bool locked,decimal? customLower=null,decimal? customUpper=null)
+        {
+            LastCustomLower=customLower;LastCustomUpper=customUpper;
+            var plans=Source();
+            if(customLower.HasValue&&customUpper.HasValue)
+                foreach(var p in plans){p.Request.Lower=customLower.Value;p.Request.Upper=customUpper.Value;p.Request.IncludeUpper=true;}
+            return plans;
+        }
         public static float EndTime(Manager.NoteData n)=>Math.Max(n.time.msec,n.end.msec);
         public static void ClearRound(int p){var score=MAI2.Util.Singleton<Manager.GamePlayManager>.Instance.GetGameScore(p);score.Results=new Manager.JudgeResultSt[3];score.Achievement=0;score.Clears++;}
     }

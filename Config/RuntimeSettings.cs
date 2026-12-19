@@ -17,6 +17,9 @@ public sealed class RuntimeSettings
     public string SkipCombo { get; set; } = "None";
     public string AutoRank { get; set; } = "SSS";
     public string AutoCombo { get; set; } = "None";
+    public bool AutoUseRange { get; set; }
+    public decimal AutoRangeLower { get; set; } = 100.5m;
+    public decimal AutoRangeUpper { get; set; } = 100.6m;
     public bool ShowInfo { get; set; } = true;
     public bool ShowFps { get; set; } = true;
     public bool ShowPanel { get; set; } = true;
@@ -46,6 +49,8 @@ public sealed class RuntimeSettings
             throw new ArgumentException("Invalid runtime settings values.");
         if (!IsRank(SkipRank) || !IsRank(AutoRank) || !IsCombo(SkipCombo) || !IsCombo(AutoCombo))
             throw new ArgumentException("Invalid target rank or combo.");
+        if (AutoRangeLower < 0m || AutoRangeUpper > 101m || AutoRangeLower > AutoRangeUpper)
+            throw new ArgumentException("Invalid custom score range.");
         if(Batch==null)throw new ArgumentException("Missing batch settings.");Batch.Validate();
         if (!EnumText(AutoPlayMode, "None Critical Perfect Great Good Random RandomAllPerfect RandomFullComboPlus RandomFullCombo Rank") ||
             !EnumText(SkipMode, "Default Custom Random")) throw new ArgumentException("Invalid runtime mode.");

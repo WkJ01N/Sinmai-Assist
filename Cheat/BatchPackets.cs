@@ -28,8 +28,8 @@ internal static class BatchPackets
     {
         _=AllConstructor;_=LogConstructor;
         foreach(var requirement in BatchInterfaces.UploadMethods)requirement.Resolve(AccessTools.TypeByName);
-        if(typeof(UserRate).GetConstructor(new[]{typeof(int),typeof(int),typeof(uint),typeof(uint)})==null)
-            throw new MissingMethodException("Missing native constructor: Manager.UserDatas.UserRate(System.Int32, System.Int32, System.UInt32, System.UInt32)");
+        if(typeof(UserRate).GetConstructor(new[]{typeof(int),typeof(int),typeof(uint),typeof(uint),typeof(PlayComboflagID)})==null)
+            throw new MissingMethodException("Missing native constructor: Manager.UserDatas.UserRate(System.Int32, System.Int32, System.UInt32, System.UInt32, DB.PlayComboflagID)");
     }
     public static BatchUpload Capture(string jobId,int transaction,int count,string[] users)
     {
@@ -68,7 +68,7 @@ internal static class BatchPackets
             {
                 if(pair.Value.achivement>=RatingTableID.Rate_22.GetAchive())continue;
                 var music=Singleton<DataManager>.Instance.GetMusic(pair.Key);if(music==null)continue;
-                var candidate=new UserRate(pair.Key,d,pair.Value.achivement,(uint)music.version);
+                var candidate=new UserRate(pair.Key,d,pair.Value.achivement,(uint)music.version,pair.Value.combo);
                 if(candidate.OldFlag)
                 {if(candidate.Level>=oldBorder&&!rating.RatingList.Contains(candidate))oldCandidates.Add(candidate);}
                 else if(candidate.Level>=newBorder&&!rating.NewRatingList.Contains(candidate))newCandidates.Add(candidate);

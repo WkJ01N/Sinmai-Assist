@@ -79,6 +79,7 @@ internal static class GameActions
             Legacy("auto."+name,"AutoPlay",name,()=>SettingsStore.SelectMode(mode),k.AutoPlay,name,Auto);
         }
         Add("auto.disableUpdate","AutoPlay","Disable game mode synchronization",()=>AutoPlay.DisableUpdate=!AutoPlay.DisableUpdate,Auto);
+        Add("auto.rangeMode","AutoPlay","Toggle custom score range",()=>RankAutoPlay.UseCustomRange=!RankAutoPlay.UseCustomRange,Auto);
         Add("auto.rank","AutoPlay","Enable / replan rank control",()=>SettingsStore.SelectMode("Rank"),Auto);
         Add("auto.rankOff","AutoPlay","Stop rank control",()=>SettingsStore.SelectMode("None"),Auto);
         foreach(var name in AutoPlayPanel.Ranks)

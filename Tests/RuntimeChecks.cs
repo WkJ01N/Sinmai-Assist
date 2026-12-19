@@ -99,10 +99,40 @@ internal static class RuntimeChecks
             MigrationChecks(dir);
             BatchPersistenceChecks(dir);
             MutePersistenceChecks(dir);
+            CustomRangePersistenceChecks(dir);
             ClockChecks();
             Console.WriteLine("PASS: production settings/preset persistence, rollback, recovery, legacy keys, capture/dispatch suppression and loop policies.");
         }
         finally {Directory.Delete(dir,true);}
+    }
+    private static void CustomRangePersistenceChecks(string root)
+    {
+        string dir=Path.Combine(root,"range");Directory.CreateDirectory(dir);
+        SettingsStore.Initialize(dir);
+        Check(!RankAutoPlay.UseCustomRange && RankAutoPlay.CustomLower==100.5m && RankAutoPlay.CustomUpper==100.6m,"custom range defaults");
+        RankAutoPlay.UseCustomRange=true;RankAutoPlay.CustomLower=100.5m;RankAutoPlay.CustomUpper=100.6m;RankAutoPlay.CustomInputValid=true;
+        Check(SettingsStore.Dirty,"custom range edit makes settings dirty");
+        SettingsStore.NameInput="Range1005";SettingsStore.SelectedId=null;SettingsStore.Create();
+        var preset=SettingsStore.Selected;
+        RankAutoPlay.CustomLower=99.0m;RankAutoPlay.CustomUpper=99.5m;
+        Check(preset.Settings.AutoUseRange && preset.Settings.AutoRangeLower==100.5m && preset.Settings.AutoRangeUpper==100.6m,"preset isolates custom range");
+        SettingsStore.Save();
+        RankAutoPlay.UseCustomRange=false;RankAutoPlay.CustomLower=0m;RankAutoPlay.CustomUpper=101m;
+        SettingsStore.Initialize(dir);
+        Check(RankAutoPlay.UseCustomRange && RankAutoPlay.CustomLower==99.0m && RankAutoPlay.CustomUpper==99.5m && !SettingsStore.Dirty,"saved custom range restores on restart");
+        SettingsStore.Apply(preset.Settings.Copy());
+        Check(RankAutoPlay.CustomLower==100.5m && RankAutoPlay.CustomUpper==100.6m,"preset restores custom range");
+        RankAutoPlay.CustomInputValid=false;bool rejected=false;
+        try{SettingsStore.Save();}catch(InvalidOperationException){rejected=true;}
+        finally{RankAutoPlay.CustomInputValid=true;}
+        Check(rejected,"invalid custom range text prevents save");
+        foreach(var bad in new[]{(100.6m,100.5m),(-0.1m,100m),(99m,101.1m)})
+        {
+            bool badThrown=false;
+            try{new RuntimeSettings{AutoUseRange=true,AutoRangeLower=bad.Item1,AutoRangeUpper=bad.Item2}.Validate();}catch(ArgumentException){badThrown=true;}
+            Check(badThrown,$"invalid range [{bad.Item1},{bad.Item2}] rejected");
+        }
+        RankAutoPlay.UseCustomRange=false;RankAutoPlay.CustomLower=100.5m;RankAutoPlay.CustomUpper=100.6m;
     }
     private static void MutePersistenceChecks(string root)
     {

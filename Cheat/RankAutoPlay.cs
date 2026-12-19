@@ -16,6 +16,19 @@ internal static class RankAutoPlay
 {
     public static string TargetRank = "SSS";
     public static MinimumCombo Minimum;
+    public static bool UseCustomRange;
+    public static decimal CustomLower = 100.5m;
+    public static decimal CustomUpper = 100.6m;
+    public static bool CustomInputValid = true;
+    public static string TargetSummary => UseCustomRange
+        ? $"{CustomLower:0.####}%-{CustomUpper:0.####}% / {Minimum}"
+        : $"{TargetRank} / {Minimum}";
+    public static void ValidateCustomRange()
+    {
+        if (!UseCustomRange) return;
+        if (!CustomInputValid || CustomLower < 0m || CustomUpper > 101m || CustomLower > CustomUpper)
+            throw new InvalidOperationException("Custom score range must be between 0 and 101 with Min <= Max.");
+    }
     public static bool Requested { get; private set; }
     public static bool Active => _active != null;
     public static bool IsBusy => _pending != null;
@@ -47,6 +60,7 @@ internal static class RankAutoPlay
         BatchController.RequireIdle();
         if (PracticeLoop.Session) throw new InvalidOperationException("Restart song to leave practice before rank control.");
         if (IsBusy) throw new InvalidOperationException("Rank plan is already being generated.");
+        ValidateCustomRange();
         Requested = true; _needsPlan = true;
         AutoPlay.autoPlayMode=AutoPlay.AutoPlayMode.Rank;
         State("Armed",PlaySession.Playing ? "Preparing rank control..." : "Rank control armed for the next song.");
@@ -135,12 +149,14 @@ internal static class RankAutoPlay
                 throw new InvalidOperationException("AutoPlay module or required interfaces unavailable.");
             if (FastSkip.IsBusy || PracticeLoop.Session) throw new InvalidOperationException("Another score operation is active.");
             if (!ScorePlanAdapter.CanGenerate(PlaySession.IsParty, out var reason)) throw new InvalidOperationException(reason);
+            ValidateCustomRange();
             _wasPaused=PlaySession.Paused; _owner=PlaySession.Owner;
             PlaySession.SetPause(true);
             froze=true;
-            var plans=ScorePlanAdapter.Capture(FastSkip.SkipMode.Random,0,false,TargetRank,Minimum,true);
+            var plans=ScorePlanAdapter.Capture(FastSkip.SkipMode.Random,0,false,TargetRank,Minimum,true,
+                UseCustomRange ? CustomLower : (decimal?)null, UseCustomRange ? CustomUpper : (decimal?)null);
             if (plans.All(p=>p.Request.Notes.All(n=>n.FixedTiming.HasValue))) throw new InvalidOperationException("Song is already fully judged.");
-            _pendingTarget=TargetRank + " / " + Minimum;
+            _pendingTarget=TargetSummary;
             _cancel=new CancellationTokenSource(); var token=_cancel.Token;
             _pending=Task.Run(()=> { foreach(var p in plans) p.Result=ScorePlanner.Generate(p.Request,token); return plans; });
             State("Planning","Generating remaining-note plan...");
