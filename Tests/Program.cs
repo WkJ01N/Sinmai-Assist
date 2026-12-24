@@ -28,6 +28,7 @@ internal static class Program
         TestFixedJudgements();
         TestTheoryTargets();
         TestRealisticDistribution();
+        TestDxScoreControl();
         if (args.Length > 0) { NativeChecks.Run(args[0]); VerifyGameTable(args[0]); }
         if (args.Length > 1) TestRealCharts(args[1]);
         if (args.Length > 2)
@@ -239,6 +240,108 @@ internal static class Program
             summaryParts.Add($"{kindNames[k]}(C:{c},P:{p},Gr:{gr},Gd:{gd},M:{m})");
         }
         Console.WriteLine($"PASS: realistic custom-interval distributions. Sample 100.5-100.6 => {sample.Achievement:0.0000}% | " + string.Join(" ", summaryParts));
+    }
+
+    private static void TestDxScoreControl()
+    {
+        // Build a realistic 801-note chart (non-multiple-of-100 TheoryDxScore = 2403 to test exact integer rounding).
+        var notes = new List<ScorePlanner.Note>();
+        void AddKind(int count, int kind, int exEvery = 0)
+        {
+            for (int i = 0; i < count; i++)
+                notes.Add(new ScorePlanner.Note { Index = notes.Count, Kind = kind, Ex = exEvery > 0 && (i % exEvery == 0), Time = notes.Count * 120f });
+        }
+        AddKind(451, 0, 15);
+        AddKind(80, 1, 12);
+        AddKind(100, 2, 0);
+        AddKind(130, 4, 0);
+        AddKind(40, 3, 10);
+        var chart = notes.ToArray();
+        int theoryDx = chart.Length * 3; // 2403
+
+        // 1. All 6 star ranks (0*..5*) with SSS+ (100.5-100.7%) and AP
+        for (int star = 0; star <= 5; star++)
+        {
+            for (int seed = 1; seed <= 4; seed++)
+            {
+                var req = new ScorePlanner.Request
+                {
+                    Notes = chart, Scores = Scores, Minimum = MinimumCombo.None,
+                    Lower = 100.5m, Upper = 100.7m, IncludeUpper = true,
+                    DxMode = DxScoreMode.Stars, DxTargetStars = star, Seed = seed
+                };
+                var res = ScorePlanner.Generate(req);
+                Check(res.Success, $"DX {star}* with 100.5-100.7% seed {seed} failed: {res.Error}");
+                Validate(chart, res, 100.5m, 100.7m, MinimumCombo.None, inclusive: true);
+                int actualDx = res.Timings.Sum(ScorePlanner.DxPoints);
+                Check(actualDx == res.DxScore && res.TheoryDxScore == theoryDx, "DX result matches summed note DX points");
+                int nativePercent = (int)((long)actualDx * 100L / theoryDx);
+                int actualStar = ScorePlanner.DxStarRank(actualDx, theoryDx);
+                Check(actualStar == star && res.DxStars == star, $"expected DX {star}*, got {actualStar}* ({actualDx}/{theoryDx} = {nativePercent}%)");
+            }
+        }
+
+        // 2. Exact single DX percentages (Min == Max) on non-round TheoryDxScore=2403
+        foreach (decimal exactPct in new[] { 80m, 85m, 90m, 93.5m, 95m, 96m, 97.5m, 99m, 100m })
+        {
+            var req = new ScorePlanner.Request
+            {
+                Notes = chart, Scores = Scores, Minimum = MinimumCombo.AP,
+                Lower = 100.5m, Upper = 101.0m, IncludeUpper = true,
+                DxMode = DxScoreMode.Percent, DxLower = exactPct, DxUpper = exactPct, Seed = 17
+            };
+            var res = ScorePlanner.Generate(req);
+            if (exactPct == 100m)
+            {
+                // With AP and exact 100% DX, every single note must be Critical -> 101.0000%
+                Check(res.Success && res.DxScore == theoryDx && res.Achievement == 101m, "exact 100% DX yields all-Critical");
+            }
+            else
+            {
+                Check(res.Success, $"exact DX {exactPct}% failed: {res.Error}");
+                int actualDx = res.Timings.Sum(ScorePlanner.DxPoints);
+                decimal gotPct = actualDx * 100m / theoryDx;
+                Check(Math.Abs(gotPct - exactPct) <= 100m / theoryDx + 0.0001m, $"exact DX {exactPct}% landed at {gotPct:0.00}%");
+            }
+        }
+
+        // 3. DX percentage ranges (e.g. 92%-94%, 95.5%-96.5%)
+        foreach (var (dlo, dhi) in new[] { (86m, 89m), (92m, 94m), (95.5m, 96.5m), (97.2m, 98.5m) })
+        {
+            var req = new ScorePlanner.Request
+            {
+                Notes = chart, Scores = Scores, Minimum = MinimumCombo.FC,
+                Lower = 99.5m, Upper = 100.2m, IncludeUpper = true,
+                DxMode = DxScoreMode.Percent, DxLower = dlo, DxUpper = dhi, Seed = 31
+            };
+            var res = ScorePlanner.Generate(req);
+            Check(res.Success, $"DX range [{dlo},{dhi}] failed: {res.Error}");
+            Validate(chart, res, 99.5m, 100.2m, MinimumCombo.FC, inclusive: true);
+            decimal gotPct = res.DxScore * 100m / theoryDx;
+            Check(gotPct >= dlo && gotPct <= dhi, $"DX range [{dlo},{dhi}] landed outside at {gotPct:0.00}%");
+        }
+
+        // 4. Challenging DX-upward repair: 99.0-99.2% achievement + 5* DX (97%+)
+        var tightUp = ScorePlanner.Generate(new ScorePlanner.Request
+        {
+            Notes = chart, Scores = Scores, Minimum = MinimumCombo.None,
+            Lower = 99.0m, Upper = 99.2m, IncludeUpper = true,
+            DxMode = DxScoreMode.Stars, DxTargetStars = 5, Seed = 9
+        });
+        Check(tightUp.Success && tightUp.DxStars == 5, $"99% + 5* DX repair failed: {tightUp.Error}");
+        Validate(chart, tightUp, 99.0m, 99.2m, MinimumCombo.None, inclusive: true);
+
+        // 5. Impossible DX target cleanly rejected (AP+ on all-EX chart cannot be 0* / 80% DX)
+        var allEx = Enumerable.Range(0, 20).Select(i => new ScorePlanner.Note { Index = i, Kind = 0, Ex = true }).ToArray();
+        var impossible = ScorePlanner.Generate(new ScorePlanner.Request
+        {
+            Notes = allEx, Scores = Scores, Minimum = MinimumCombo.AP,
+            Lower = 100m, Upper = 100m, IncludeUpper = true,
+            DxMode = DxScoreMode.Stars, DxTargetStars = 0, Seed = 1
+        });
+        Check(!impossible.Success && impossible.Error.Contains("DX"), "impossible DX on all-EX AP rejected cleanly");
+
+        Console.WriteLine($"PASS: DX score control (0*-5* stars, exact %, ranges, tight 99%+5* repair, and impossibility checks).");
     }
 
     private static ScorePlanner.Result Generate(ScorePlanner.Note[] notes, decimal lower, decimal upper, MinimumCombo combo, int seed, bool inclusive=false)

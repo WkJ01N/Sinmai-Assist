@@ -361,6 +361,45 @@ internal static class Program
         try{RankAutoPlay.Request();}catch(InvalidOperationException){invalidRejected=true;}
         Check(invalidRejected && !RankAutoPlay.Requested,"inverted custom range rejected before arming");
         RankAutoPlay.UseCustomRange=false;RankAutoPlay.CustomLower=100.5m;RankAutoPlay.CustomUpper=100.6m;RankAutoPlay.CustomInputValid=true;
+
+        // DX score control pass-through and verification checks.
+        process=World();
+        reader=NotesManager.Instance(0).Reader;
+        reader.Notes=new();
+        for(int i=0;i<100;i++)reader.Notes.Add(new(){indexNote=i,time=new(){msec=1000+i*100},end=new(){msec=1000+i*100}});
+        ScorePlanAdapter.Plan[] dxPlans=null;
+        ScorePlanAdapter.Source=()=>{
+            dxPlans=Plans();
+            var realScores=new uint[6,15];
+            uint[][] rows={
+                new uint[]{0,250,400,400,400,500,500,500,500,500,400,400,400,250,0},
+                new uint[]{0,500,800,800,800,1000,1000,1000,1000,1000,800,800,800,500,0},
+                new uint[]{0,750,1200,1200,1200,1500,1500,1500,1500,1500,1200,1200,1200,750,0},
+                new uint[]{0,1000,1250,1500,2000,2500,2500,2500,2500,2500,2000,1500,1250,1000,0},
+                new uint[]{0,250,400,400,400,500,500,500,500,500,400,400,400,250,0},
+                new uint[]{0,30,40,40,40,50,75,100,75,50,40,40,40,30,0}
+            };
+            for(int k=0;k<6;k++)for(int t=0;t<15;t++)realScores[k,t]=rows[k][t];
+            dxPlans[0].Request.Scores=realScores;
+            dxPlans[0].Request.Lower=100.5m;dxPlans[0].Request.Upper=101m;dxPlans[0].Request.IncludeUpper=true;
+            dxPlans[0].Request.Notes=Enumerable.Range(0,100).Select(i=>new ScorePlanner.Note{Index=i,Kind=i<10?3:0}).ToArray();
+            dxPlans[0].Score.Results=new JudgeResultSt[100];
+            return dxPlans;
+        };
+        RankAutoPlay.DxMode=DxScoreMode.Stars;RankAutoPlay.DxTargetStars=4;RankAutoPlay.DxInputValid=true;
+        RankAutoPlay.Request();Call(typeof(PlaySession),"Update",process);await Drain(process);
+        Check(ScorePlanAdapter.LastDxMode==DxScoreMode.Stars && ScorePlanAdapter.LastDxStars==4,"DX stars mode passed through to ScorePlanAdapter.Capture");
+        Check(RankAutoPlay.Active && RankAutoPlay.ActiveTarget.Contains("DX 4*"),"DX stars label included in ActiveTarget: "+RankAutoPlay.ActiveTarget);
+        for(int i=0;i<dxPlans[0].Request.Notes.Length;i++)dxPlans[0].Score.Results[i]=new(){Judged=true,Timing=dxPlans[0].Result.Timings[i]};
+        dxPlans[0].Score.Achievement=dxPlans[0].Result.Achievement;
+        dxPlans[0].Score.DxScore=(uint)dxPlans[0].Result.DxScore;
+        RankAutoPlay.Verify();
+        Check(RankAutoPlay.Status.StartsWith("Rank plan verified"),"DX score verification succeeds when DxScore matches plan");
+        RankAutoPlay.Cancel(true);
+        RankAutoPlay.DxMode=DxScoreMode.Percent;RankAutoPlay.DxLower=98m;RankAutoPlay.DxUpper=95m;bool dxInvRejected=false;
+        try{RankAutoPlay.Request();}catch(InvalidOperationException){dxInvRejected=true;}
+        Check(dxInvRejected && !RankAutoPlay.Requested,"inverted DX percent range rejected before arming");
+        RankAutoPlay.DxMode=DxScoreMode.Off;RankAutoPlay.DxLower=97m;RankAutoPlay.DxUpper=100m;RankAutoPlay.DxInputValid=true;
     }
     private static async Task RankSelectionChecks()
     {

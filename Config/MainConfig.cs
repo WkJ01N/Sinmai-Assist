@@ -144,6 +144,7 @@ public class MainConfig
     {
         public bool Enable { get; set; } = false;
         public int DefaultUserId { get; set; } = 0;
+        public bool AutoLoginAfterQrScan { get; set; } = false;
     }
 
     public class CustomCameraIdConfig

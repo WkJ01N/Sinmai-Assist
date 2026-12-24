@@ -23,7 +23,7 @@ namespace SinmaiAssist
         public const string Description = "SlimMod Melon Version For Sinmai";
         public const string Author = "WYH2004 (Slim) & Error063 | Modified by WkJ01N";
         public const string Company = "Wahleak Technology()";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const string DownloadLink = null;
     }
 
@@ -69,6 +69,7 @@ namespace SinmaiAssist
                 Runtime.SettingsStore.Initialize(BuildInfo.Name);
                 Runtime.GameActions.Initialize();
                 DummyLoginPanel.DummyUserId = MainConfig.Common.DummyLogin.DefaultUserId.ToString();
+                DummyLoginPanel.AutoLoginAfterScan = MainConfig.Common.DummyLogin.AutoLoginAfterQrScan;
                 DebugPanel.UnityLogger = MainConfig.Common.UnityLogger.Enable;
                 MelonLogger.Msg("Config Load Complete.");
                 _isInitialized = true;
@@ -255,6 +256,7 @@ namespace SinmaiAssist
         }
         public override void OnApplicationQuit()
         {
+            QrScreenScanner.Shutdown();
             BatchController.Run.Shutdown();
             FastSkip.CancelPending();
             RankAutoPlay.Cancel(true);
@@ -272,6 +274,7 @@ namespace SinmaiAssist
             }
 
             Runtime.Commands.Update();
+            DummyLoginPanel.Tick();
             BatchController.Tick();
             ShowVersionInfo.Update();
             if (MainConfig.ModSetting.SafeMode) { SpeedHack.RestoreGlobalSpeed(); return; }

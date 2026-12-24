@@ -7,10 +7,15 @@ using System.Threading;
 namespace SinmaiAssist.Cheat;
 
 public enum MinimumCombo { None, FC, FCPlus, AP, APPlus }
+public enum DxScoreMode { Off, Stars, Percent }
 
 // No Unity/game calls: inputs are copied on the game thread; search runs on a worker.
 internal static class ScorePlanner
 {
+    // Verified against SDGB 1.60.01 Assembly-CSharp.dll: DB.DeluxcorerankrateIDEnum
+    // Rank_00=0, Rank_01=85, Rank_02=90, Rank_03=93, Rank_04=95, Rank_05=97.
+    private static readonly int[] DxStarMinPercent = { 0, 85, 90, 93, 95, 97, 101 };
+
     internal enum JudgeProfile
     {
         Auto = 0,
@@ -44,6 +49,10 @@ internal static class ScorePlanner
         public bool IncludeUpper;
         public bool PreferUpper;
         public bool ExcludeTheory;
+        public DxScoreMode DxMode = DxScoreMode.Off;
+        public int DxTargetStars = 3;
+        public decimal DxLower = 93m;
+        public decimal DxUpper = 95m;
         public int Seed;
         public int NodeLimit = 500000;
         public int TimeLimitMs = 1000;
@@ -53,6 +62,9 @@ internal static class ScorePlanner
     {
         public int[] Timings;
         public decimal Achievement;
+        public int DxScore;
+        public int TheoryDxScore;
+        public int DxStars;
         public string Error;
         public bool Success => Timings != null;
     }
@@ -74,6 +86,87 @@ internal static class ScorePlanner
         public long Loss;
         public int[] Timings;
         public Tier Tier;
+        public int MinDx;
+        public int MaxDx;
+    }
+
+    // Verified against SDGB 1.60.01 Assembly-CSharp.dll: Manager.JudgeResultSt.UpdateScore + NoteJudge.ConvertJudge.
+    internal static int DxPoints(int timing)
+    {
+        if (timing == 7) return 3;
+        if (timing >= 5 && timing <= 9) return 2;
+        if (timing >= 2 && timing <= 12) return 1;
+        return 0;
+    }
+
+    // Verified against SDGB 1.60.01 Assembly-CSharp.dll: Process.ResultProcess + GameManager.GetDeluxcoreRank.
+    internal static int DxStarRank(int dxScore, int theoryDxScore)
+    {
+        if (theoryDxScore <= 0 || dxScore <= 0) return 0;
+        int percent = (int)((long)dxScore * 100L / theoryDxScore);
+        for (int star = 1; star <= 5; star++)
+        {
+            if (percent < DxStarMinPercent[star]) return star - 1;
+        }
+        return 5;
+    }
+
+    internal static bool ResolveDxBounds(DxScoreMode mode, int targetStars, decimal lowerPct, decimal upperPct,
+        int theoryDxScore, out int dxLow, out int dxHigh, out string error)
+    {
+        dxLow = 0;
+        dxHigh = theoryDxScore;
+        error = null;
+        if (theoryDxScore <= 0)
+        {
+            error = "Chart has no DX score notes.";
+            return false;
+        }
+        if (mode == DxScoreMode.Off) return true;
+        if (mode == DxScoreMode.Stars)
+        {
+            if (targetStars < 0 || targetStars > 5)
+            {
+                error = "DX star target must be between 0 and 5.";
+                return false;
+            }
+            dxLow = targetStars == 0 ? 0 : (int)(((long)DxStarMinPercent[targetStars] * theoryDxScore + 99L) / 100L);
+            dxHigh = targetStars == 5 ? theoryDxScore : (int)(((long)DxStarMinPercent[targetStars + 1] * theoryDxScore + 99L) / 100L) - 1;
+            dxHigh = Math.Min(theoryDxScore, dxHigh);
+            if (dxHigh < dxLow)
+            {
+                error = $"Chart is too short to land in DX {targetStars}* rank.";
+                return false;
+            }
+            return true;
+        }
+        if (mode == DxScoreMode.Percent)
+        {
+            if (lowerPct < 0m || upperPct > 100m || lowerPct > upperPct)
+            {
+                error = "DX score percentage must be in [0, 100] with Min <= Max.";
+                return false;
+            }
+            if (lowerPct == upperPct)
+            {
+                decimal exact = lowerPct * theoryDxScore / 100m;
+                dxLow = Math.Max(0, (int)decimal.Floor(exact));
+                dxHigh = Math.Min(theoryDxScore, (int)decimal.Ceiling(exact));
+            }
+            else
+            {
+                dxLow = Math.Max(0, (int)decimal.Ceiling(lowerPct * theoryDxScore / 100m));
+                dxHigh = Math.Min(theoryDxScore, (int)decimal.Floor(upperPct * theoryDxScore / 100m));
+            }
+            if (dxHigh < dxLow)
+            {
+                error = "No achievable integer DX score in this percentage interval.";
+                return false;
+            }
+            return true;
+        }
+        error = "Unsupported DX score mode.";
+        return false;
     }
 
     public static Result Generate(Request request, CancellationToken cancellation = default)
@@ -81,8 +174,15 @@ internal static class ScorePlanner
         if (cancellation.IsCancellationRequested) return Fail("Score generation cancelled.");
         if (request.Notes == null || request.Notes.Length == 0 || request.Scores == null ||
             request.Scores.GetLength(0) != 6 || request.Scores.GetLength(1) != 15 ||
-            request.Lower < 0 || request.Upper < request.Lower || !Enum.IsDefined(typeof(MinimumCombo), request.Minimum))
+            request.Lower < 0 || request.Upper < request.Lower || !Enum.IsDefined(typeof(MinimumCombo), request.Minimum) ||
+            !Enum.IsDefined(typeof(DxScoreMode), request.DxMode))
             return Fail("Invalid score plan input.");
+
+        int theoryDx = checked(request.Notes.Length * 3);
+        bool dxControlled = request.DxMode != DxScoreMode.Off;
+        if (!ResolveDxBounds(request.DxMode, request.DxTargetStars, request.DxLower, request.DxUpper,
+            theoryDx, out int dxLow, out int dxHigh, out string dxErr))
+            return Fail(dxErr);
 
         var random = new Random(request.Seed);
         long normal = 0, bonus = 0;
@@ -131,11 +231,23 @@ internal static class ScorePlanner
             if (equivalent.Count == 0) return Fail("No allowed judgement for a note.");
             choices[i] = equivalent
                 .OrderBy(p => p.Key)
-                .Select(p => new Choice
+                .Select(p =>
                 {
-                    Loss = p.Key,
-                    Timings = p.Value.ToArray(),
-                    Tier = ClassifyTier(note.Kind, p.Value)
+                    int minDx = int.MaxValue, maxDx = int.MinValue;
+                    for (int k = 0; k < p.Value.Count; k++)
+                    {
+                        int d = DxPoints(p.Value[k]);
+                        if (d < minDx) minDx = d;
+                        if (d > maxDx) maxDx = d;
+                    }
+                    return new Choice
+                    {
+                        Loss = p.Key,
+                        Timings = p.Value.ToArray(),
+                        Tier = ClassifyTier(note.Kind, p.Value),
+                        MinDx = minDx,
+                        MaxDx = maxDx
+                    };
                 })
                 .ToArray();
         }
@@ -150,18 +262,22 @@ internal static class ScorePlanner
         long high = (long)decimal.Floor(rawHigh);
         if (high < low) return Fail("No achievable score in this rank interval.");
 
-        // Compute global reachability bounds before sampling or DFS.
+        // Compute global reachability bounds (achievement loss + DX score) before sampling or DFS.
         var order = Enumerable.Range(0, choices.Length).ToArray();
         Shuffle(order, random);
         order = order.OrderByDescending(i => choices[i].Max(c => c.Loss)).ToArray();
         var min = new long[order.Length + 1];
         var max = new long[order.Length + 1];
         var gcd = new long[order.Length + 1];
+        var minDxSuffix = new int[order.Length + 1];
+        var maxDxSuffix = new int[order.Length + 1];
         for (int i = order.Length - 1; i >= 0; i--)
         {
             var list = choices[order[i]];
             min[i] = checked(min[i + 1] + list.Min(c => c.Loss));
             max[i] = checked(max[i + 1] + list.Max(c => c.Loss));
+            minDxSuffix[i] = minDxSuffix[i + 1] + list.Min(c => c.MinDx);
+            maxDxSuffix[i] = maxDxSuffix[i + 1] + list.Max(c => c.MaxDx);
             gcd[i] = gcd[i + 1];
             foreach (var choice in list) gcd[i] = Gcd(gcd[i], choice.Loss - list.Min(c => c.Loss));
         }
@@ -170,6 +286,8 @@ internal static class ScorePlanner
         if (high < low) return Fail("Target rank is incompatible with this chart / combo restriction.");
         if (gcd[0] != 0 && decimal.Ceiling((decimal)(low - min[0]) / gcd[0]) > decimal.Floor((decimal)(high - min[0]) / gcd[0]))
             return Fail("No achievable score in this rank / combo combination.");
+        if (dxControlled && (dxLow > maxDxSuffix[0] || dxHigh < minDxSuffix[0]))
+            return Fail($"Target DX score is unreachable for this chart / combo (achievable DX: {minDxSuffix[0] * 100.0 / theoryDx:0.0}%-{maxDxSuffix[0] * 100.0 / theoryDx:0.0}%).");
 
         long target = request.PreferUpper ? low : low + (long)(random.NextDouble() * (high - low));
         double targetAchievement = (double)((perfect - (decimal)target * divisor) / denominator);
@@ -178,36 +296,40 @@ internal static class ScorePlanner
         if (request.NodeLimit <= 0 || request.TimeLimitMs <= 0)
             return Fail("Score search limit reached. Try another rank / combo restriction.");
 
-        // Stage 1: Realistic per-note probabilistic sampling + targeted local adjustment.
-        // Distributes non-critical judgements naturally across note kinds and song time.
-        var realistic = TryRealisticSample(request.Notes, choices, low, high, target, lossRatio, request.NodeLimit, request.TimeLimitMs, watch, random, cancellation);
+        // Stage 1: Realistic per-note probabilistic sampling + targeted local adjustment (achievement + DX).
+        var realistic = TryRealisticSample(request.Notes, choices, low, high, target, lossRatio,
+            dxControlled, dxLow, dxHigh, request.NodeLimit, request.TimeLimitMs, watch, random, cancellation);
         if (realistic != null)
         {
             long sum = 0;
             for (int i = 0; i < realistic.Length; i++) sum = checked(sum + realistic[i].Loss);
-            return BuildResult(request.Notes, realistic, sum, perfect, divisor, denominator, targetAchievement, random);
+            return BuildResult(request, realistic, sum, perfect, divisor, denominator, targetAchievement, theoryDx, dxLow, dxHigh, random);
         }
         if (cancellation.IsCancellationRequested) return Fail("Score generation cancelled.");
 
-        // Stage 2: Exact bounded DFS fallback guarantees completeness on narrow/tiny charts.
+        // Stage 2: Exact bounded DFS fallback guarantees completeness on narrow/tiny charts and tight DX constraints.
         var attempts = new Choice[order.Length][];
         var next = new int[order.Length];
         var selected = new Choice[order.Length];
         var sums = new long[order.Length + 1];
-        var failed = new HashSet<(int, long)>();
+        var dxMinSums = new int[order.Length + 1];
+        var dxMaxSums = new int[order.Length + 1];
+        var failed = new HashSet<(int, long, int, int)>();
         int depth = 0, nodes = 0;
         while (depth >= 0)
         {
             if (++nodes > request.NodeLimit || watch.ElapsedMilliseconds > request.TimeLimitMs)
-                return Fail("Score search limit reached. Try another rank / combo restriction.");
+                return Fail("Score search limit reached. Try another rank / combo / DX target.");
             if (cancellation.IsCancellationRequested) return Fail("Score generation cancelled.");
             if (depth == order.Length)
             {
-                if (sums[depth] >= low && sums[depth] <= high)
+                bool achOk = sums[depth] >= low && sums[depth] <= high;
+                bool dxOk = !dxControlled || (dxMaxSums[depth] >= dxLow && dxMinSums[depth] <= dxHigh);
+                if (achOk && dxOk)
                 {
                     var chosen = new Choice[order.Length];
                     for (int i = 0; i < order.Length; i++) chosen[order[i]] = selected[i];
-                    return BuildResult(request.Notes, chosen, sums[depth], perfect, divisor, denominator, targetAchievement, random);
+                    return BuildResult(request, chosen, sums[depth], perfect, divisor, denominator, targetAchievement, theoryDx, dxLow, dxHigh, random);
                 }
                 depth--;
                 continue;
@@ -221,7 +343,13 @@ internal static class ScorePlanner
                 if (possible && gcd[depth] != 0)
                     possible = decimal.Ceiling((decimal)(reachableLow - min[depth]) / gcd[depth]) <=
                         decimal.Floor((decimal)(reachableHigh - min[depth]) / gcd[depth]);
-                if (!possible || failed.Contains((depth, total))) { depth--; continue; }
+                if (possible && dxControlled)
+                {
+                    if (dxMaxSums[depth] + maxDxSuffix[depth] < dxLow || dxMinSums[depth] + minDxSuffix[depth] > dxHigh)
+                        possible = false;
+                }
+                var stateKey = dxControlled ? (depth, total, dxMinSums[depth], dxMaxSums[depth]) : (depth, total, 0, 0);
+                if (!possible || failed.Contains(stateKey)) { depth--; continue; }
                 var list = choices[order[depth]].ToArray();
                 Shuffle(list, random);
                 double desired = max[depth] == min[depth] ? list[0].Loss :
@@ -232,36 +360,168 @@ internal static class ScorePlanner
             }
             if (next[depth] == attempts[depth].Length)
             {
-                failed.Add((depth, sums[depth]));
+                var stateKey = dxControlled ? (depth, sums[depth], dxMinSums[depth], dxMaxSums[depth]) : (depth, sums[depth], 0, 0);
+                failed.Add(stateKey);
                 attempts[depth] = null;
                 depth--;
                 continue;
             }
             selected[depth] = attempts[depth][next[depth]++];
             sums[depth + 1] = checked(sums[depth] + selected[depth].Loss);
+            dxMinSums[depth + 1] = dxMinSums[depth] + selected[depth].MinDx;
+            dxMaxSums[depth + 1] = dxMaxSums[depth] + selected[depth].MaxDx;
             depth++;
             if (depth < order.Length) attempts[depth] = null;
         }
-        return Fail("No achievable score in this rank / combo combination.");
+        return Fail(dxControlled
+            ? "No achievable score in this rank / combo / DX combination."
+            : "No achievable score in this rank / combo combination.");
     }
 
-    private static Result BuildResult(Note[] notes, Choice[] chosen, long totalLoss, long perfect, long divisor, long denominator,
-        double targetAchievement, Random random)
+    private static Result BuildResult(Request request, Choice[] chosen, long totalLoss, long perfect, long divisor, long denominator,
+        double targetAchievement, int theoryDx, int dxLow, int dxHigh, Random random)
     {
+        var notes = request.Notes;
         var timings = new int[notes.Length];
         // Slight per-song Fast/Late bias (0.42..0.58) looks natural instead of exact 50/50.
         double fastBias = 0.42 + random.NextDouble() * 0.16;
-        for (int i = 0; i < notes.Length; i++)
-            timings[i] = SampleTimingVariant(notes[i], chosen[i], targetAchievement, fastBias, random);
+
+        if (request.DxMode == DxScoreMode.Off)
+        {
+            for (int i = 0; i < notes.Length; i++)
+                timings[i] = SampleTimingVariant(notes[i], chosen[i], targetAchievement, fastBias, random);
+        }
+        else
+        {
+            AssignDxControlledTimings(request, chosen, timings, targetAchievement, fastBias, theoryDx, dxLow, dxHigh, random);
+        }
+
+        int dxScore = 0;
+        for (int i = 0; i < timings.Length; i++) dxScore += DxPoints(timings[i]);
+
         return new Result
         {
             Timings = timings,
-            Achievement = (perfect - (decimal)totalLoss * divisor) / denominator
+            Achievement = (perfect - (decimal)totalLoss * divisor) / denominator,
+            DxScore = dxScore,
+            TheoryDxScore = theoryDx,
+            DxStars = DxStarRank(dxScore, theoryDx)
         };
     }
 
+    private static void AssignDxControlledTimings(Request request, Choice[] chosen, int[] timings,
+        double targetAchievement, double fastBias, int theoryDx, int dxLow, int dxHigh, Random random)
+    {
+        var notes = request.Notes;
+        int minDx = 0, maxDx = 0;
+        var adjustable = new List<int>();
+        for (int i = 0; i < notes.Length; i++)
+        {
+            minDx += chosen[i].MinDx;
+            maxDx += chosen[i].MaxDx;
+            if (chosen[i].MinDx < chosen[i].MaxDx)
+            {
+                // Adjustable choices have both Critical (7 -> 3 DX) and non-critical Perfect (5/6/8/9 -> 2 DX).
+                adjustable.Add(i);
+            }
+        }
+
+        int effLow = Math.Max(dxLow, minDx);
+        int effHigh = Math.Min(dxHigh, maxDx);
+        int dxTarget;
+        if (request.DxMode == DxScoreMode.Percent && request.DxLower == request.DxUpper)
+        {
+            int ideal = (int)Math.Round(request.DxLower * theoryDx / 100m, MidpointRounding.AwayFromZero);
+            dxTarget = Math.Max(effLow, Math.Min(effHigh, ideal));
+        }
+        else if (request.DxMode == DxScoreMode.Stars && request.DxTargetStars == 5 && effHigh == theoryDx && effHigh - effLow >= 5)
+        {
+            // For 5*, avoid landing on exact 100.0% all-Critical unless forced.
+            int softMax = Math.Max(effLow, effHigh - Math.Max(1, (effHigh - effLow) / 5));
+            dxTarget = effLow + random.Next(softMax - effLow + 1);
+        }
+        else
+        {
+            dxTarget = effLow >= effHigh ? effLow : effLow + random.Next(effHigh - effLow + 1);
+        }
+
+        int dropsNeeded = Math.Max(0, Math.Min(adjustable.Count, maxDx - dxTarget));
+        var dropSet = new HashSet<int>();
+        if (dropsNeeded > 0)
+        {
+            // Weighted selection without replacement (Efraimidis-Spirakis key):
+            // Tap/Hold drop Critical->Perfect much more naturally than Touch/TouchHold (wide +-9f Critical window).
+            var keyed = new (double key, int index)[adjustable.Count];
+            for (int k = 0; k < adjustable.Count; k++)
+            {
+                int idx = adjustable[k];
+                var profile = ResolveProfile(notes[idx]);
+                double w = profile switch
+                {
+                    JudgeProfile.Tap => 1.00,
+                    JudgeProfile.Hold => 0.85,
+                    JudgeProfile.TouchHold => 0.22,
+                    JudgeProfile.Touch => 0.16,
+                    _ => 0.60
+                };
+                double u = Math.Max(1e-12, random.NextDouble());
+                keyed[k] = (Math.Pow(u, 1.0 / w), idx);
+            }
+            Array.Sort(keyed, (a, b) => b.key.CompareTo(a.key));
+            for (int k = 0; k < dropsNeeded; k++) dropSet.Add(keyed[k].index);
+        }
+
+        for (int i = 0; i < notes.Length; i++)
+        {
+            var c = chosen[i];
+            if (c.MinDx < c.MaxDx)
+            {
+                if (dropSet.Contains(i))
+                {
+                    timings[i] = SampleNonCriticalPerfect(notes[i], c, fastBias, random);
+                }
+                else
+                {
+                    timings[i] = 7;
+                }
+            }
+            else
+            {
+                timings[i] = SampleTimingVariant(notes[i], c, targetAchievement, fastBias, random);
+            }
+        }
+    }
+
+    private static int SampleNonCriticalPerfect(Note note, Choice choice, double fastBias, Random random)
+    {
+        var variants = choice.Timings;
+        var profile = ResolveProfile(note);
+        bool isTouch = profile == JudgeProfile.Touch || profile == JudgeProfile.TouchHold;
+        var nonCrit = new List<int>(variants.Length);
+        var weights = new List<double>(variants.Length);
+        double total = 0.0;
+        for (int i = 0; i < variants.Length; i++)
+        {
+            int t = variants[i];
+            if (DxPoints(t) != 2) continue;
+            double w = isTouch
+                ? (t == 8 ? 0.72 : t == 9 ? 0.28 : 0.05)
+                : (t == 6 ? fastBias * 0.68
+                    : t == 8 ? (1.0 - fastBias) * 0.68
+                    : t == 5 ? fastBias * 0.32
+                    : t == 9 ? (1.0 - fastBias) * 0.32
+                    : 0.05);
+            nonCrit.Add(t);
+            weights.Add(w);
+            total += w;
+        }
+        if (nonCrit.Count == 0) return variants[0];
+        return PickWeighted(nonCrit.ToArray(), weights.ToArray(), total, random);
+    }
+
     private static Choice[] TryRealisticSample(Note[] notes, Choice[][] choices, long low, long high, long target,
-        double lossRatio, int nodeLimit, int timeLimitMs, Stopwatch watch, Random random, CancellationToken cancellation)
+        double lossRatio, bool dxControlled, int dxLow, int dxHigh,
+        int nodeLimit, int timeLimitMs, Stopwatch watch, Random random, CancellationToken cancellation)
     {
         int n = notes.Length;
         if (nodeLimit < n || watch.ElapsedMilliseconds > timeLimitMs) return null;
@@ -276,7 +536,9 @@ internal static class ScorePlanner
         {
             if (fixedLoss < low || fixedLoss > high) return null;
             var only = new Choice[n];
-            for (int i = 0; i < n; i++) only[i] = choices[i][0];
+            int minDx = 0, maxDx = 0;
+            for (int i = 0; i < n; i++) { only[i] = choices[i][0]; minDx += only[i].MinDx; maxDx += only[i].MaxDx; }
+            if (dxControlled && (maxDx < dxLow || minDx > dxHigh)) return null;
             return only;
         }
 
@@ -305,8 +567,8 @@ internal static class ScorePlanner
             cdfs[idx] = BuildCdf(notes[idx], choices[idx], intensity, lossRatio);
         }
 
-        // Try a few independent draws + exact local adjustments.
-        int maxTrials = n >= 16 ? 5 : 3;
+        // Try a few independent draws + exact local adjustments (achievement + optional DX range).
+        int maxTrials = dxControlled ? (n >= 16 ? 8 : 5) : (n >= 16 ? 5 : 3);
         var pickedIdx = new int[n];
         var freeArr = freeIndices.ToArray();
         for (int trial = 0; trial < maxTrials; trial++)
@@ -323,12 +585,144 @@ internal static class ScorePlanner
 
             if (AdjustIntoInterval(notes, choices, freeArr, pickedIdx, ref sum, low, high, target, lossRatio, random, cancellation))
             {
-                var result = new Choice[n];
-                for (int i = 0; i < n; i++) result[i] = choices[i][pickedIdx[i]];
-                return result;
+                if (!dxControlled || AdjustDxIntoInterval(choices, freeArr, pickedIdx, ref sum, low, high, dxLow, dxHigh, random, cancellation))
+                {
+                    var result = new Choice[n];
+                    for (int i = 0; i < n; i++) result[i] = choices[i][pickedIdx[i]];
+                    return result;
+                }
             }
         }
         return null;
+    }
+
+    private static bool AdjustDxIntoInterval(Choice[][] choices, int[] freeArr, int[] pickedIdx,
+        ref long sum, long low, long high, int dxLow, int dxHigh, Random random, CancellationToken cancellation)
+    {
+        int curMinDx = 0, curMaxDx = 0;
+        for (int i = 0; i < choices.Length; i++)
+        {
+            var c = choices[i][pickedIdx[i]];
+            curMinDx += c.MinDx;
+            curMaxDx += c.MaxDx;
+        }
+        if (curMaxDx >= dxLow && curMinDx <= dxHigh) return true;
+
+        int maxSteps = Math.Min(1500, Math.Max(64, freeArr.Length * 2));
+        for (int step = 0; step < maxSteps; step++)
+        {
+            if ((step & 31) == 0 && cancellation.IsCancellationRequested) return false;
+            if (curMaxDx >= dxLow && curMinDx <= dxHigh) return true;
+
+            bool needHigherDx = curMaxDx < dxLow;
+
+            // Try 1-note move within [low, high] that moves DX toward [dxLow, dxHigh].
+            int bestN = -1, bestC = -1, bestDxGain = 0;
+            int probes = Math.Min(freeArr.Length, 96);
+            for (int p = 0; p < probes; p++)
+            {
+                int idx = freeArr.Length <= probes ? freeArr[p] : freeArr[random.Next(freeArr.Length)];
+                var list = choices[idx];
+                int cur = pickedIdx[idx];
+                long curLoss = list[cur].Loss;
+                for (int c = 0; c < list.Length; c++)
+                {
+                    if (c == cur) continue;
+                    long nextSum = sum + (list[c].Loss - curLoss);
+                    if (nextSum < low || nextSum > high) continue;
+                    int gain = needHigherDx ? (list[c].MaxDx - list[cur].MaxDx) : (list[cur].MinDx - list[c].MinDx);
+                    if (gain > bestDxGain)
+                    {
+                        bestDxGain = gain;
+                        bestN = idx;
+                        bestC = c;
+                    }
+                }
+            }
+            if (bestN >= 0)
+            {
+                var prev = choices[bestN][pickedIdx[bestN]];
+                var next = choices[bestN][bestC];
+                sum += next.Loss - prev.Loss;
+                curMinDx += next.MinDx - prev.MinDx;
+                curMaxDx += next.MaxDx - prev.MaxDx;
+                pickedIdx[bestN] = bestC;
+                continue;
+            }
+
+            // Try 2-note swap keeping total achievement loss in [low, high] while improving DX
+            // (e.g., trading a Tap Great for a Hold/Slide/Break drop raises DX; reverse lowers DX).
+            if (!TryTwoNoteDxSwap(choices, freeArr, pickedIdx, ref sum, ref curMinDx, ref curMaxDx, low, high, needHigherDx, random))
+            {
+                break;
+            }
+        }
+        return curMaxDx >= dxLow && curMinDx <= dxHigh;
+    }
+
+    private static bool TryTwoNoteDxSwap(Choice[][] choices, int[] freeArr, int[] pickedIdx,
+        ref long sum, ref int curMinDx, ref int curMaxDx, long low, long high, bool needHigherDx, Random random)
+    {
+        int sampleLimit = Math.Min(freeArr.Length, 140);
+        var moves = new List<(int note, int choice, long dLoss, int dDx)>(sampleLimit * 3);
+        for (int s = 0; s < sampleLimit; s++)
+        {
+            int idx = freeArr.Length <= sampleLimit ? freeArr[s] : freeArr[random.Next(freeArr.Length)];
+            var list = choices[idx];
+            int cur = pickedIdx[idx];
+            var prev = list[cur];
+            for (int c = 0; c < list.Length; c++)
+            {
+                if (c == cur) continue;
+                var next = list[c];
+                int dDx = needHigherDx ? (next.MaxDx - prev.MaxDx) : (prev.MinDx - next.MinDx);
+                moves.Add((idx, c, next.Loss - prev.Loss, dDx));
+            }
+        }
+        if (moves.Count < 2) return false;
+        moves.Sort((a, b) => a.dLoss.CompareTo(b.dLoss));
+
+        int bestA = -1, bestB = -1, bestGain = 0;
+        for (int i = 0; i < moves.Count; i++)
+        {
+            var a = moves[i];
+            long needLow = low - sum - a.dLoss;
+            long needHigh = high - sum - a.dLoss;
+            int lo = 0, hi = moves.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (moves[mid].dLoss < needLow) lo = mid + 1;
+                else hi = mid;
+            }
+            for (int j = lo; j < moves.Count && moves[j].dLoss <= needHigh; j++)
+            {
+                if (j == i || moves[j].note == a.note) continue;
+                int gain = a.dDx + moves[j].dDx;
+                if (gain > bestGain)
+                {
+                    bestGain = gain;
+                    bestA = i;
+                    bestB = j;
+                    if (bestGain >= 2) break;
+                }
+            }
+            if (bestGain >= 2) break;
+        }
+
+        if (bestA < 0) return false;
+        var ma = moves[bestA];
+        var mb = moves[bestB];
+        var pa = choices[ma.note][pickedIdx[ma.note]];
+        var na = choices[ma.note][ma.choice];
+        var pb = choices[mb.note][pickedIdx[mb.note]];
+        var nb = choices[mb.note][mb.choice];
+        pickedIdx[ma.note] = ma.choice;
+        pickedIdx[mb.note] = mb.choice;
+        sum += (na.Loss - pa.Loss) + (nb.Loss - pb.Loss);
+        curMinDx += (na.MinDx - pa.MinDx) + (nb.MinDx - pb.MinDx);
+        curMaxDx += (na.MaxDx - pa.MaxDx) + (nb.MaxDx - pb.MaxDx);
+        return true;
     }
 
     private static bool AdjustIntoInterval(Note[] notes, Choice[][] choices, int[] freeArr, int[] pickedIdx,
@@ -348,7 +742,6 @@ internal static class ScorePlanner
             long maxDelta = high - sum;
             bool needMore = sum < low;
 
-            // Evaluate a random subset of free notes for a move that lands in [low, high] or reduces gap naturally.
             int bestNote = -1, bestChoice = -1;
             double bestScore = double.PositiveInfinity;
             bool foundDirect = false;
@@ -370,7 +763,6 @@ internal static class ScorePlanner
                     bool lands = delta >= minDelta && delta <= maxDelta;
                     if (foundDirect && !lands) continue;
 
-                    // Prefer realistic moves: avoid unnecessary Miss/Good or Break heavy drops on high scores.
                     double penalty = MovePenalty(note, list[cur], list[c], lossRatio, needMore);
                     double dist = lands
                         ? Math.Abs((double)(delta - desiredDelta)) / Math.Max(1.0, Math.Abs((double)desiredDelta))
@@ -397,7 +789,6 @@ internal static class ScorePlanner
 
             if (bestNote < 0)
             {
-                // Full scan fallback for one-step exact landing or any improving move.
                 for (int k = 0; k < freeArr.Length; k++)
                 {
                     int idx = freeArr[k];
@@ -430,7 +821,6 @@ internal static class ScorePlanner
 
             if (bestNote < 0) break;
             long appliedDelta = choices[bestNote][bestChoice].Loss - choices[bestNote][pickedIdx[bestNote]].Loss;
-            // Avoid overshooting past the opposite boundary into a ping-pong loop when close.
             if (!foundDirect)
             {
                 long nextSum = sum + appliedDelta;
@@ -438,7 +828,6 @@ internal static class ScorePlanner
                 long newGap = nextSum < low ? (low - nextSum) : (nextSum > high ? (nextSum - high) : 0);
                 if (newGap >= oldGap)
                 {
-                    // Try exact 2-note swap (one up, one down) before giving up to exact DFS.
                     if (TryTwoNoteFix(choices, freeArr, pickedIdx, ref sum, low, high, random))
                         return true;
                     break;
@@ -453,7 +842,6 @@ internal static class ScorePlanner
     private static bool TryTwoNoteFix(Choice[][] choices, int[] freeArr, int[] pickedIdx,
         ref long sum, long low, long high, Random random)
     {
-        // Build a small lookup of available single-note deltas to bridge tiny quantization gaps (e.g. Break bonus vs Tap Great).
         long minDelta = low - sum;
         long maxDelta = high - sum;
         int sampleLimit = Math.Min(freeArr.Length, 160);
@@ -475,7 +863,6 @@ internal static class ScorePlanner
             }
         }
 
-        // Check if any pair (d1 + d2) lands inside [minDelta, maxDelta].
         var distinctDeltas = byDelta.Keys.ToArray();
         Array.Sort(distinctDeltas);
         for (int i = 0; i < listA.Count; i++)
@@ -503,8 +890,6 @@ internal static class ScorePlanner
 
     private static double MovePenalty(Note note, Choice from, Choice to, double lossRatio, bool needMore)
     {
-        // On high scores (low lossRatio), strongly penalize adding Miss/Good or heavy Break drops,
-        // and strongly reward removing them when reducing excess loss.
         double severityTo = TierSeverity(to.Tier, note.Kind, note.Ex, lossRatio);
         double severityFrom = TierSeverity(from.Tier, note.Kind, note.Ex, lossRatio);
         return needMore ? severityTo : Math.Max(0.0, 4.0 - severityFrom) + severityTo * 0.5;
@@ -512,8 +897,8 @@ internal static class ScorePlanner
 
     private static double TierSeverity(Tier tier, int kind, bool ex, double lossRatio)
     {
-        bool highScore = lossRatio < 0.025; // >= ~98.5%
-        bool veryHigh = lossRatio < 0.010;  // >= ~100.0%
+        bool highScore = lossRatio < 0.025;
+        bool veryHigh = lossRatio < 0.010;
         switch (tier)
         {
             case Tier.Perfect: return 0.0;
@@ -573,23 +958,18 @@ internal static class ScorePlanner
 
     private static double ChoiceWeight(Note note, Choice choice, double intensity, double lossRatio)
     {
-        // Exponential family with note-kind & tier priors:
-        // higher intensity monotonically shifts probability mass toward higher-loss tiers.
-        double p = Math.Exp(intensity); // error scale > 0
+        double p = Math.Exp(intensity);
         double kindScale = note.Ex ? 0.25 : note.Kind switch
         {
-            0 => 1.00, // Tap
-            1 => 0.72, // Hold
-            2 => 0.78, // Slide
-            3 => 1.05, // Break
-            4 => 1.02, // Touch
+            0 => 1.00,
+            1 => 0.72,
+            2 => 0.78,
+            3 => 1.05,
+            4 => 1.02,
             _ => 1.00
         };
         double err = p * kindScale;
 
-        // Relative tier weights mirror real maimai DX play:
-        // - Break at high accuracy drops mostly 2575 / 2550 before 2000, rarely 1500/1250/1000/Miss.
-        // - Normal notes drop mostly Great >> Good >> Miss; EX rarely misses unless overall accuracy is low.
         double missBoost = lossRatio > 0.05 ? (1.0 + (lossRatio - 0.05) * 10.0) : (lossRatio < 0.01 ? 0.12 : 0.45);
         double goodBoost = lossRatio > 0.04 ? (1.0 + (lossRatio - 0.04) * 5.0) : (lossRatio < 0.01 ? 0.30 : 0.70);
 
@@ -610,7 +990,6 @@ internal static class ScorePlanner
 
     private static Tier ClassifyTier(int kind, List<int> timings)
     {
-        // All timings in one Choice share the exact same score loss.
         int t = timings[0];
         if (t == 7 || (kind != 3 && t >= 5 && t <= 9)) return Tier.Perfect;
         if (kind == 3)
@@ -632,10 +1011,8 @@ internal static class ScorePlanner
         if (variants.Length == 1) return variants[0];
         var profile = ResolveProfile(note);
 
-        // Normal note Perfect (5,6,7,8,9): realistic Critical ratio instead of uniform 1/5 (which ruined DX score).
         if (note.Kind != 3 && choice.Tier == Tier.Perfect)
         {
-            // Touch / TouchHold have a +-9f Critical window and no Fast Perfect, so Critical strongly dominates.
             bool isTouch = profile == JudgeProfile.Touch || profile == JudgeProfile.TouchHold;
             double critProb = isTouch
                 ? (targetAchievement >= 100.5 ? 0.985
@@ -676,7 +1053,6 @@ internal static class ScorePlanner
             return PickWeighted(variants, weights, total, random);
         }
 
-        // Normal note Great (2,3,4,10,11,12): inner Great (4/10) much more common than outer Great (2/12).
         if (note.Kind != 3 && choice.Tier == Tier.GreatHigh)
         {
             double total = 0;
@@ -692,7 +1068,6 @@ internal static class ScorePlanner
             return PickWeighted(variants, weights, total, random);
         }
 
-        // Miss (0 TooFast, 14 TooLate): real misses are predominantly TooLate (missed input).
         if (choice.Tier == Tier.Miss)
         {
             double total = 0;
@@ -705,7 +1080,6 @@ internal static class ScorePlanner
             return PickWeighted(variants, weights, total, random);
         }
 
-        // Fast/Late symmetric pairs (Good 1/13, Break 6/8, 5/9, 4/10, 3/11, 2/12).
         double pairTotal = 0;
         var pairWeights = new double[variants.Length];
         for (int i = 0; i < variants.Length; i++)

@@ -35,6 +35,7 @@ internal static class SettingsStore
             SkipRank=NormalizeRank(c.Cheat.RandomSkip.TargetRank), SkipCombo=c.Cheat.RandomSkip.MinimumCombo.ToString(),
             AutoRank=RankAutoPlay.TargetRank, AutoCombo=RankAutoPlay.Minimum.ToString(),
             AutoUseRange=RankAutoPlay.UseCustomRange, AutoRangeLower=RankAutoPlay.CustomLower, AutoRangeUpper=RankAutoPlay.CustomUpper,
+            AutoDxMode=RankAutoPlay.DxMode.ToString(), AutoDxStars=RankAutoPlay.DxTargetStars, AutoDxLower=RankAutoPlay.DxLower, AutoDxUpper=RankAutoPlay.DxUpper,
             ShowInfo=c.ModSetting.ShowInfo,
             ShowFps=c.Common.ShowFPS, ShowPanel=c.ModSetting.ShowPanel, MaskServer=c.ModSetting.MaskTitleServerUrl,
             LoopCount=PracticeLoop.Count, PreRollSeconds=PracticeLoop.PreRoll, IntervalSeconds=PracticeLoop.Interval,
@@ -102,8 +103,8 @@ internal static class SettingsStore
     {
         BatchController.RequireIdle();
         if(!GUI.BatchPanel.InputValid || !PracticeLoop.InputValid || (FastSkip.Mode==FastSkip.SkipMode.Custom && !FastSkip.CustomInputValid) ||
-            (RankAutoPlay.UseCustomRange && !RankAutoPlay.CustomInputValid))
-            throw new InvalidOperationException("Correct the invalid batch / practice / custom score inputs before saving.");
+            (RankAutoPlay.UseCustomRange && !RankAutoPlay.CustomInputValid) || (RankAutoPlay.DxMode==DxScoreMode.Percent && !RankAutoPlay.DxInputValid))
+            throw new InvalidOperationException("Correct the invalid batch / practice / custom score / DX inputs before saving.");
         var current = Capture(); current.Validate();
         foreach(var preset in Document.Presets) preset.Settings.Validate();
         var staged = new RuntimeSettingsDocument { FormatVersion=CurrentFormat, Saved=current.Copy(), Presets=Document.Presets };
@@ -142,6 +143,11 @@ internal static class SettingsStore
         RankAutoPlay.CustomLower=settings.AutoRangeLower;
         RankAutoPlay.CustomUpper=settings.AutoRangeUpper;
         RankAutoPlay.CustomInputValid=true;
+        RankAutoPlay.DxMode=(DxScoreMode)Enum.Parse(typeof(DxScoreMode), settings.AutoDxMode);
+        RankAutoPlay.DxTargetStars=settings.AutoDxStars;
+        RankAutoPlay.DxLower=settings.AutoDxLower;
+        RankAutoPlay.DxUpper=settings.AutoDxUpper;
+        RankAutoPlay.DxInputValid=true;
         GUI.AutoPlayPanel.SyncInputs();
         PracticeLoop.Count=settings.LoopCount; PracticeLoop.PreRoll=settings.PreRollSeconds; PracticeLoop.Interval=settings.IntervalSeconds;
         PracticeLoop.Speed=settings.PracticeSpeed; PracticeLoop.PreservePitch=settings.PreservePracticePitch;

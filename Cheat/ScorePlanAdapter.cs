@@ -46,7 +46,7 @@ internal static class ScorePlanAdapter
         return true;
     }
 
-    public static Plan[] Capture(FastSkip.SkipMode mode, int custom, bool forceMiss, string targetRank = null, MinimumCombo? minimum = null, bool lockJudged = false, decimal? customLower = null, decimal? customUpper = null)
+    public static Plan[] Capture(FastSkip.SkipMode mode, int custom, bool forceMiss, string targetRank = null, MinimumCombo? minimum = null, bool lockJudged = false, decimal? customLower = null, decimal? customUpper = null, DxScoreMode dxMode = DxScoreMode.Off, int dxTargetStars = 3, decimal dxLower = 93m, decimal dxUpper = 95m)
     {
         var config = SinmaiAssist.MainConfig.Cheat.RandomSkip;
         decimal lower = 0, upper = 101;
@@ -98,6 +98,7 @@ internal static class ScorePlanAdapter
                 throw new InvalidOperationException("Chart totals do not match the game scoring table.");
             var request = new ScorePlanner.Request { Notes = snapshot, Scores = table,
                 Minimum = minimum ?? config.MinimumCombo, Lower = lower, Upper = upper, IncludeUpper = highest,
+                DxMode = dxMode, DxTargetStars = dxTargetStars, DxLower = dxLower, DxUpper = dxUpper,
                 Seed = Guid.NewGuid().GetHashCode() };
             if (mode == FastSkip.SkipMode.Custom)
             {
@@ -222,6 +223,8 @@ internal static class ScorePlanAdapter
                     shadow.GetAchivement() < plan.Request.Lower ||
                     (plan.Request.IncludeUpper ? shadow.GetAchivement() > plan.Request.Upper : shadow.GetAchivement() >= plan.Request.Upper))
                     throw new InvalidOperationException("Generated result failed native scoring validation.");
+                if (plan.Request.DxMode != DxScoreMode.Off && (int)shadow.DxScore != plan.Result.DxScore)
+                    throw new InvalidOperationException("Generated result failed native DX score validation.");
                 shadow.UpdateAfter();
             }
             foreach (var plan in plans) CopyFields(shadows[plan.Player], plan.Score);

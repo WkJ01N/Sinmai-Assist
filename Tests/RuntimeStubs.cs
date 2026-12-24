@@ -54,6 +54,10 @@ namespace SinmaiAssist.Cheat
         public static bool UseCustomRange;
         public static decimal CustomLower=100.5m,CustomUpper=100.6m;
         public static bool CustomInputValid=true;
+        public static DxScoreMode DxMode=DxScoreMode.Off;
+        public static int DxTargetStars=3;
+        public static decimal DxLower=93m,DxUpper=95m;
+        public static bool DxInputValid=true;
         public static void Request(){Requested=true;AutoPlay.autoPlayMode=AutoPlay.AutoPlayMode.Rank;}
         public static void ReportBlocked(string text){}
         public static void Cancel(bool clear) {if(clear)Requested=false;}
@@ -74,7 +78,7 @@ namespace SinmaiAssist.Cheat
 }
 namespace SinmaiAssist.GUI
 {
-    public static class AutoPlayPanel { public static void SyncInputs() {Cheat.RankAutoPlay.CustomInputValid=true;} }
+    public static class AutoPlayPanel { public static void SyncInputs() {Cheat.RankAutoPlay.CustomInputValid=true;Cheat.RankAutoPlay.DxInputValid=true;} }
     public static class BatchPanel { public static bool InputValid=true; public static void SyncInputs()=>InputValid=true; }
     public static class FastSkipPanel { public static void SyncInput() {} }
     public static class ChartControllerPanel { public static void SyncInputs() {Cheat.PracticeLoop.InputValid=true;} }

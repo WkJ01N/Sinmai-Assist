@@ -29,6 +29,7 @@
   dummyLogin:
     enable: false
     defaultUserId: 0
+    autoLoginAfterQrScan: false
   customCameraId:
     enable: false
     chimeCameraId: 0

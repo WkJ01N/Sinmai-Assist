@@ -9,10 +9,16 @@ namespace SinmaiAssist.GUI;
 public class AutoPlayPanel
 {
     internal static readonly string[] Ranks={"D","C","B","BB","BBB","A","AA","AAA","S","S+","SS","SS+","SSS","SSS+"};
+    private static readonly string[] DxModeLabels={"Off","Stars (0-5*)","Percent (%)"};
+    private static readonly string[] DxStarLabels={"0* (<85%)","1* (85%)","2* (90%)","3* (93%)","4* (95%)","5* (97%+)"};
     private static string _lowerInput;
     private static string _upperInput;
     private static decimal? _lastLower;
     private static decimal? _lastUpper;
+    private static string _dxLowerInput;
+    private static string _dxUpperInput;
+    private static decimal? _lastDxLower;
+    private static decimal? _lastDxUpper;
 
     internal static void SyncInputs()
     {
@@ -21,6 +27,11 @@ public class AutoPlayPanel
         _lastLower = RankAutoPlay.CustomLower;
         _lastUpper = RankAutoPlay.CustomUpper;
         RankAutoPlay.CustomInputValid = true;
+        _dxLowerInput = RankAutoPlay.DxLower.ToString("0.##", CultureInfo.InvariantCulture);
+        _dxUpperInput = RankAutoPlay.DxUpper.ToString("0.##", CultureInfo.InvariantCulture);
+        _lastDxLower = RankAutoPlay.DxLower;
+        _lastDxUpper = RankAutoPlay.DxUpper;
+        RankAutoPlay.DxInputValid = true;
     }
 
     public static void OnGUI()
@@ -42,11 +53,72 @@ public class AutoPlayPanel
             DrawRank(RankAutoPlay.TargetRank,"auto.rankTarget.");
         }
         DrawCombo(RankAutoPlay.Minimum,"auto.rankCombo.");
+        DrawDxControl();
         CommandUI.Button("auto.rank"); CommandUI.Button("auto.rankOff"); CommandUI.Button("auto.pause");
         if(RankAutoPlay.Active) GUILayout.Label("Active: "+RankAutoPlay.ActiveTarget,MainGUI.Style.Text);
         GUILayout.Label(RankAutoPlay.Status,MainGUI.Style.Text);
         if(!string.IsNullOrEmpty(RankAutoPlay.LastFailure)&&RankAutoPlay.LastFailure!=RankAutoPlay.Status)
             GUILayout.Label("Last failure: "+RankAutoPlay.LastFailure,MainGUI.Style.ErrorMessage);
+    }
+
+    private static void DrawDxControl()
+    {
+        GUILayout.Label("DX Score Control:", MainGUI.Style.Title);
+        var nextMode = (DxScoreMode)GUILayout.SelectionGrid((int)RankAutoPlay.DxMode, DxModeLabels, 3, MainGUI.Style.Button);
+        if (nextMode != RankAutoPlay.DxMode) Commands.Enqueue("auto.dxMode." + nextMode);
+
+        if (RankAutoPlay.DxMode == DxScoreMode.Stars)
+        {
+            RankAutoPlay.DxInputValid = true;
+            int currentStar = Math.Max(0, Math.Min(5, RankAutoPlay.DxTargetStars));
+            int nextStar = GUILayout.SelectionGrid(currentStar, DxStarLabels, 3, MainGUI.Style.Button);
+            if (nextStar != currentStar) Commands.Enqueue("auto.dxStar." + nextStar);
+        }
+        else if (RankAutoPlay.DxMode == DxScoreMode.Percent)
+        {
+            if (_dxLowerInput == null || _lastDxLower != RankAutoPlay.DxLower)
+            {
+                _dxLowerInput = RankAutoPlay.DxLower.ToString("0.##", CultureInfo.InvariantCulture);
+                _lastDxLower = RankAutoPlay.DxLower;
+            }
+            if (_dxUpperInput == null || _lastDxUpper != RankAutoPlay.DxUpper)
+            {
+                _dxUpperInput = RankAutoPlay.DxUpper.ToString("0.##", CultureInfo.InvariantCulture);
+                _lastDxUpper = RankAutoPlay.DxUpper;
+            }
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("DX Min:", MainGUI.Style.Text, GUILayout.Width(54));
+            _dxLowerInput = CommandUI.Text(_dxLowerInput);
+            GUILayout.Label("DX Max:", MainGUI.Style.Text, GUILayout.Width(54));
+            _dxUpperInput = CommandUI.Text(_dxUpperInput);
+            GUILayout.EndHorizontal();
+
+            bool lowOk = decimal.TryParse(_dxLowerInput, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal lowVal);
+            bool highOk = decimal.TryParse(_dxUpperInput, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal highVal);
+            bool valid = lowOk && highOk && lowVal >= 0m && highVal <= 100m && lowVal <= highVal;
+            RankAutoPlay.DxInputValid = valid;
+            if (valid)
+            {
+                RankAutoPlay.DxLower = lowVal;
+                RankAutoPlay.DxUpper = highVal;
+                _lastDxLower = lowVal;
+                _lastDxUpper = highVal;
+                int sLow = ScorePlanner.DxStarRank((int)(lowVal * 100m), 10000);
+                int sHigh = ScorePlanner.DxStarRank((int)(highVal * 100m), 10000);
+                string starRange = sLow == sHigh ? $"{sLow}*" : $"{sLow}*-{sHigh}*";
+                string pctRange = lowVal == highVal ? $"{lowVal:0.##}%" : $"[{lowVal:0.##}%, {highVal:0.##}%]";
+                GUILayout.Label($"DX target: {pctRange} ({starRange})  (same Min/Max = exact %)", MainGUI.Style.Text);
+            }
+            else
+            {
+                GUILayout.Label("Enter DX % in [0, 100] with Min <= Max (e.g. 95 - 96 or 96 - 96).", MainGUI.Style.ErrorMessage);
+            }
+        }
+        else
+        {
+            RankAutoPlay.DxInputValid = true;
+        }
     }
 
     private static void DrawCustomRange()

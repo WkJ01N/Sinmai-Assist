@@ -20,6 +20,10 @@ public sealed class RuntimeSettings
     public bool AutoUseRange { get; set; }
     public decimal AutoRangeLower { get; set; } = 100.5m;
     public decimal AutoRangeUpper { get; set; } = 100.6m;
+    public string AutoDxMode { get; set; } = "Off";
+    public int AutoDxStars { get; set; } = 3;
+    public decimal AutoDxLower { get; set; } = 93m;
+    public decimal AutoDxUpper { get; set; } = 95m;
     public bool ShowInfo { get; set; } = true;
     public bool ShowFps { get; set; } = true;
     public bool ShowPanel { get; set; } = true;
@@ -51,6 +55,9 @@ public sealed class RuntimeSettings
             throw new ArgumentException("Invalid target rank or combo.");
         if (AutoRangeLower < 0m || AutoRangeUpper > 101m || AutoRangeLower > AutoRangeUpper)
             throw new ArgumentException("Invalid custom score range.");
+        if (!EnumText(AutoDxMode, "Off Stars Percent") || AutoDxStars < 0 || AutoDxStars > 5 ||
+            AutoDxLower < 0m || AutoDxUpper > 100m || AutoDxLower > AutoDxUpper)
+            throw new ArgumentException("Invalid DX score target.");
         if(Batch==null)throw new ArgumentException("Missing batch settings.");Batch.Validate();
         if (!EnumText(AutoPlayMode, "None Critical Perfect Great Good Random RandomAllPerfect RandomFullComboPlus RandomFullCombo Rank") ||
             !EnumText(SkipMode, "Default Custom Random")) throw new ArgumentException("Invalid runtime mode.");

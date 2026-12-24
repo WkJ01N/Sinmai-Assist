@@ -20,14 +20,28 @@ internal static class RankAutoPlay
     public static decimal CustomLower = 100.5m;
     public static decimal CustomUpper = 100.6m;
     public static bool CustomInputValid = true;
-    public static string TargetSummary => UseCustomRange
+    public static DxScoreMode DxMode = DxScoreMode.Off;
+    public static int DxTargetStars = 3;
+    public static decimal DxLower = 93m;
+    public static decimal DxUpper = 95m;
+    public static bool DxInputValid = true;
+    public static string DxSummary => DxMode switch
+    {
+        DxScoreMode.Stars => $" / DX {DxTargetStars}*",
+        DxScoreMode.Percent => DxLower == DxUpper ? $" / DX {DxLower:0.##}%" : $" / DX {DxLower:0.##}%-{DxUpper:0.##}%",
+        _ => ""
+    };
+    public static string TargetSummary => (UseCustomRange
         ? $"{CustomLower:0.####}%-{CustomUpper:0.####}% / {Minimum}"
-        : $"{TargetRank} / {Minimum}";
+        : $"{TargetRank} / {Minimum}") + DxSummary;
     public static void ValidateCustomRange()
     {
-        if (!UseCustomRange) return;
-        if (!CustomInputValid || CustomLower < 0m || CustomUpper > 101m || CustomLower > CustomUpper)
+        if (UseCustomRange && (!CustomInputValid || CustomLower < 0m || CustomUpper > 101m || CustomLower > CustomUpper))
             throw new InvalidOperationException("Custom score range must be between 0 and 101 with Min <= Max.");
+        if (DxMode == DxScoreMode.Stars && (DxTargetStars < 0 || DxTargetStars > 5))
+            throw new InvalidOperationException("DX star target must be between 0 and 5.");
+        if (DxMode == DxScoreMode.Percent && (!DxInputValid || DxLower < 0m || DxUpper > 100m || DxLower > DxUpper))
+            throw new InvalidOperationException("DX percentage must be between 0 and 100 with Min <= Max.");
     }
     public static bool Requested { get; private set; }
     public static bool Active => _active != null;
@@ -132,7 +146,10 @@ internal static class RankAutoPlay
                 _active=plans; _verified=false; AutoPlay.autoPlayMode=AutoPlay.AutoPlayMode.Rank;
                 ActiveTarget=_pendingTarget;
                 LastFailure="";
-                State("Active","Active " + ActiveTarget + ": " + string.Join(" | ", plans.Select(p=>$"P{p.Player+1} {p.Result.Achievement:0.0000}%")));
+                State("Active","Active " + ActiveTarget + ": " + string.Join(" | ", plans.Select(p =>
+                    p.Result.TheoryDxScore > 0
+                        ? $"P{p.Player+1} {p.Result.Achievement:0.0000}% (DX {p.Result.DxScore}/{p.Result.TheoryDxScore} {p.Result.DxScore * 100.0 / p.Result.TheoryDxScore:0.00}% {p.Result.DxStars}*)"
+                        : $"P{p.Player+1} {p.Result.Achievement:0.0000}%")));
             }
             catch (Exception ex)
             {
@@ -154,7 +171,8 @@ internal static class RankAutoPlay
             PlaySession.SetPause(true);
             froze=true;
             var plans=ScorePlanAdapter.Capture(FastSkip.SkipMode.Random,0,false,TargetRank,Minimum,true,
-                UseCustomRange ? CustomLower : (decimal?)null, UseCustomRange ? CustomUpper : (decimal?)null);
+                UseCustomRange ? CustomLower : (decimal?)null, UseCustomRange ? CustomUpper : (decimal?)null,
+                DxMode, DxTargetStars, DxLower, DxUpper);
             if (plans.All(p=>p.Request.Notes.All(n=>n.FixedTiming.HasValue))) throw new InvalidOperationException("Song is already fully judged.");
             _pendingTarget=TargetSummary;
             _cancel=new CancellationTokenSource(); var token=_cancel.Token;
@@ -202,7 +220,8 @@ internal static class RankAutoPlay
             p.Score.CalcUpdate();
             bool same=p.Request.Notes.Select((n,i)=>p.Score.GetScoreAt(n.Index).Judged && p.Score.GetScoreAt(n.Index).Timing==p.Result.Timings[i]).All(v=>v);
             decimal actual=p.Score.GetAchivement();
-            if (!same || Math.Abs(actual-p.Result.Achievement)>0.000000000001m || actual<p.Request.Lower ||
+            bool dxBad = p.Request.DxMode != DxScoreMode.Off && (int)p.Score.DxScore != p.Result.DxScore;
+            if (!same || dxBad || Math.Abs(actual-p.Result.Achievement)>0.000000000001m || actual<p.Request.Lower ||
                 (p.Request.IncludeUpper ? actual>p.Request.Upper : actual>=p.Request.Upper))
             {
                 Status=$"P{p.Player+1}: actual result differs from rank plan; see log.";

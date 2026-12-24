@@ -80,6 +80,16 @@ internal static class GameActions
         }
         Add("auto.disableUpdate","AutoPlay","Disable game mode synchronization",()=>AutoPlay.DisableUpdate=!AutoPlay.DisableUpdate,Auto);
         Add("auto.rangeMode","AutoPlay","Toggle custom score range",()=>RankAutoPlay.UseCustomRange=!RankAutoPlay.UseCustomRange,Auto);
+        foreach(DxScoreMode dxMode in Enum.GetValues(typeof(DxScoreMode)))
+        {
+            var m=dxMode;
+            Add("auto.dxMode."+m,"AutoPlay DX","DX score mode: "+m,()=>RankAutoPlay.DxMode=m,Auto);
+        }
+        for(int star=0;star<=5;star++)
+        {
+            int s=star;
+            Add("auto.dxStar."+s,"AutoPlay DX",$"DX target {s}*",()=>{RankAutoPlay.DxMode=DxScoreMode.Stars;RankAutoPlay.DxTargetStars=s;},Auto);
+        }
         Add("auto.rank","AutoPlay","Enable / replan rank control",()=>SettingsStore.SelectMode("Rank"),Auto);
         Add("auto.rankOff","AutoPlay","Stop rank control",()=>SettingsStore.SelectMode("None"),Auto);
         foreach(var name in AutoPlayPanel.Ranks)
@@ -136,8 +146,13 @@ internal static class GameActions
         Add("loop.pitch","Practice","Preserve original practice pitch",()=>PracticeLoop.PreservePitch=!PracticeLoop.PreservePitch,practiceSettings);
         Add("graphic.fullscreen","Graphic","Toggle full screen",Common.Graphic.ToggleFullscreen,Native);
         Add("graphic.apply","Graphic","Apply graphic inputs",GraphicPanel.Apply,Native);
-        Add("login.code","Login","Login using current code",DummyLoginPanel.LoginCode,()=>Enabled(c.Common.DummyLogin.Enable,"DummyLogin"));
-        Add("login.id","Login","Login using current ID",DummyLoginPanel.LoginId,()=>Enabled(c.Common.DummyLogin.Enable,"DummyLogin"));
+        Func<string> dummyLogin=()=>Enabled(c.Common.DummyLogin.Enable,"DummyLogin");
+        Add("login.code","Login","Login using current code",DummyLoginPanel.LoginCode,dummyLogin);
+        Add("login.id","Login","Login using current ID",DummyLoginPanel.LoginId,dummyLogin);
+        Add("login.scanRegion","Login","Scan QR (Select Region)",()=>DummyLoginPanel.StartQrScan(QrScanMode.Region),dummyLogin);
+        Add("login.scanScreen","Login","Scan QR (Full Screen)",()=>DummyLoginPanel.StartQrScan(QrScanMode.FullScreen),dummyLogin);
+        Add("login.scanClipboard","Login","Scan QR (Clipboard)",()=>DummyLoginPanel.StartQrScan(QrScanMode.Clipboard),dummyLogin);
+        Add("login.autoAfterScan","Login","Toggle auto Code Login after QR scan",DummyLoginPanel.ToggleAutoLoginAfterScan,dummyLogin);
         for(int i=0;i<2;i++)
         {
             int p=i;

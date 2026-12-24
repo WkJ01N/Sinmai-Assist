@@ -100,6 +100,7 @@ internal static class RuntimeChecks
             BatchPersistenceChecks(dir);
             MutePersistenceChecks(dir);
             CustomRangePersistenceChecks(dir);
+            DxScorePersistenceChecks(dir);
             ClockChecks();
             Console.WriteLine("PASS: production settings/preset persistence, rollback, recovery, legacy keys, capture/dispatch suppression and loop policies.");
         }
@@ -133,6 +134,35 @@ internal static class RuntimeChecks
             Check(badThrown,$"invalid range [{bad.Item1},{bad.Item2}] rejected");
         }
         RankAutoPlay.UseCustomRange=false;RankAutoPlay.CustomLower=100.5m;RankAutoPlay.CustomUpper=100.6m;
+    }
+    private static void DxScorePersistenceChecks(string root)
+    {
+        string dir=Path.Combine(root,"dx");Directory.CreateDirectory(dir);
+        SettingsStore.Initialize(dir);
+        Check(RankAutoPlay.DxMode==DxScoreMode.Off && RankAutoPlay.DxTargetStars==3 && RankAutoPlay.DxLower==93m && RankAutoPlay.DxUpper==95m,"dx score defaults");
+        RankAutoPlay.DxMode=DxScoreMode.Stars;RankAutoPlay.DxTargetStars=4;
+        Check(SettingsStore.Dirty,"dx star change makes settings dirty");
+        SettingsStore.NameInput="Dx4Star";SettingsStore.SelectedId=null;SettingsStore.Create();
+        var preset=SettingsStore.Selected;
+        RankAutoPlay.DxMode=DxScoreMode.Percent;RankAutoPlay.DxLower=95.5m;RankAutoPlay.DxUpper=96.5m;RankAutoPlay.DxInputValid=true;
+        Check(preset.Settings.AutoDxMode=="Stars" && preset.Settings.AutoDxStars==4,"preset isolates dx settings");
+        SettingsStore.Save();
+        RankAutoPlay.DxMode=DxScoreMode.Off;RankAutoPlay.DxTargetStars=0;RankAutoPlay.DxLower=0m;RankAutoPlay.DxUpper=100m;
+        SettingsStore.Initialize(dir);
+        Check(RankAutoPlay.DxMode==DxScoreMode.Percent && RankAutoPlay.DxLower==95.5m && RankAutoPlay.DxUpper==96.5m && !SettingsStore.Dirty,"saved dx settings restore on restart");
+        SettingsStore.Apply(preset.Settings.Copy());
+        Check(RankAutoPlay.DxMode==DxScoreMode.Stars && RankAutoPlay.DxTargetStars==4,"preset restores dx star settings");
+        RankAutoPlay.DxMode=DxScoreMode.Percent;RankAutoPlay.DxInputValid=false;bool rejected=false;
+        try{SettingsStore.Save();}catch(InvalidOperationException){rejected=true;}
+        finally{RankAutoPlay.DxInputValid=true;}
+        Check(rejected,"invalid dx percent text prevents save");
+        foreach(var bad in new[]{("Invalid",3,90m,95m),("Stars",-1,90m,95m),("Stars",6,90m,95m),("Percent",3,96m,95m),("Percent",3,-1m,95m),("Percent",3,90m,101m)})
+        {
+            bool badThrown=false;
+            try{new RuntimeSettings{AutoDxMode=bad.Item1,AutoDxStars=bad.Item2,AutoDxLower=bad.Item3,AutoDxUpper=bad.Item4}.Validate();}catch(ArgumentException){badThrown=true;}
+            Check(badThrown,$"invalid dx settings ({bad.Item1},{bad.Item2},{bad.Item3},{bad.Item4}) rejected");
+        }
+        RankAutoPlay.DxMode=DxScoreMode.Off;RankAutoPlay.DxTargetStars=3;RankAutoPlay.DxLower=93m;RankAutoPlay.DxUpper=95m;
     }
     private static void MutePersistenceChecks(string root)
     {

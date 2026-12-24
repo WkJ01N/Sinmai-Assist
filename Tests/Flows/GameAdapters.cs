@@ -73,7 +73,7 @@ namespace Manager
     public sealed class Options{public float GetJudgeTimingFrame()=>0;}
     public sealed class GameScoreList
     {
-        public JudgeResultSt[] Results=new JudgeResultSt[3];public decimal Achievement;public Options UserOption=new();public int Clears;
+        public JudgeResultSt[] Results=new JudgeResultSt[3];public decimal Achievement;public uint DxScore;public Options UserOption=new();public int Clears;
         public JudgeResultSt GetScoreAt(int i)=>Results[i];public decimal GetAchivement()=>Achievement;public void CalcUpdate(){}
         public void SetResult(int index,int kind,NoteJudge.ETiming timing){Results[index]=new(){Judged=true,Timing=(int)timing};}
     }
@@ -181,12 +181,18 @@ namespace SinmaiAssist.Cheat
         public static Func<Plan[]> Source;
         public static bool CanGenerate(bool party,out string error){error=Allowed?null:"Unsupported mode";return Allowed;}
         public static decimal? LastCustomLower, LastCustomUpper;
-        public static Plan[] Capture(FastSkip.SkipMode mode,int score,bool miss,string target,MinimumCombo? minimum,bool locked,decimal? customLower=null,decimal? customUpper=null)
+        public static DxScoreMode LastDxMode; public static int LastDxStars; public static decimal LastDxLower, LastDxUpper;
+        public static Plan[] Capture(FastSkip.SkipMode mode,int score,bool miss,string target,MinimumCombo? minimum,bool locked,decimal? customLower=null,decimal? customUpper=null,DxScoreMode dxMode=DxScoreMode.Off,int dxStars=5,decimal dxLower=97m,decimal dxUpper=100m)
         {
             LastCustomLower=customLower;LastCustomUpper=customUpper;
+            LastDxMode=dxMode;LastDxStars=dxStars;LastDxLower=dxLower;LastDxUpper=dxUpper;
             var plans=Source();
-            if(customLower.HasValue&&customUpper.HasValue)
-                foreach(var p in plans){p.Request.Lower=customLower.Value;p.Request.Upper=customUpper.Value;p.Request.IncludeUpper=true;}
+            foreach(var p in plans)
+            {
+                if(customLower.HasValue&&customUpper.HasValue)
+                {p.Request.Lower=customLower.Value;p.Request.Upper=customUpper.Value;p.Request.IncludeUpper=true;}
+                p.Request.DxMode=dxMode;p.Request.DxTargetStars=dxStars;p.Request.DxLower=dxLower;p.Request.DxUpper=dxUpper;
+            }
             return plans;
         }
         public static float EndTime(Manager.NoteData n)=>Math.Max(n.time.msec,n.end.msec);

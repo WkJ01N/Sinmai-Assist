@@ -29,6 +29,7 @@
   dummyLogin: # 虚拟登录
     enable: false # 是否启用
     defaultUserId: 0 # 默认用户ID
+    autoLoginAfterQrScan: false # 扫码后自动触发 Code Login
   customCameraId: # 自定义摄像头ID
     enable: false # 是否启用
     chimeCameraId: 0 # Chime摄像头ID
